@@ -169,9 +169,7 @@ export class DayChart implements GroupMember {
     const data = this.data;
     const hero = data.column(this.options.heroKey);
     const solarTimes = this.options.solarTimes();
-    const expanded = this.pane.metrics.some((metric) =>
-      (metric.key === "weather_irradiance" || metric.summary !== null) && this.options.shown(metric),
-    );
+    const expanded = this.yieldPosition >= 0 && this.options.shown(this.pane.metrics[this.yieldPosition]);
     const fullDay = this.options.isToday(data.date) && (expanded || this.group.projectionEnd !== null);
     const weatherHours = this.options.weatherHours();
     this.plot.setScale(
@@ -200,14 +198,13 @@ export class DayChart implements GroupMember {
     if (this.yieldPosition < 0) return;
     const path = this.projection;
     const generatedShown = this.options.shown(this.pane.metrics[this.yieldPosition]);
-    const irradianceShown = this.pane.metrics.some((metric) => metric.key === "weather_irradiance" && this.options.shown(metric));
-    if (!generatedShown && !irradianceShown) {
+    if (!generatedShown) {
       this.group.projectionEnd = null;
       return;
     }
     const projectedEnd = generatedShown ? path?.timestamps[path.timestamps.length - 1] ?? null : null;
     const hours = this.options.weatherHours();
-    const weatherEnd = irradianceShown ? hours[hours.length - 1]?.valid_at ?? null : null;
+    const weatherEnd = hours[hours.length - 1]?.valid_at ?? null;
     const sunset = this.data && this.options.isToday(this.data.date)
       ? this.options.solarTimes().sunsetAt
       : null;
@@ -231,29 +228,15 @@ export class DayChart implements GroupMember {
 
   private plotData(): uPlot.AlignedData {
     const data = this.data!;
-    const weather = this.options.weatherHours();
-    const timestamps = [...new Set([
-      ...data.timestamps,
-      ...this.pane.metrics.filter((metric) => metric.key === "weather_irradiance").flatMap(() => weather.map((hour) => hour.valid_at)),
-    ])].sort((a, b) => a - b);
-    const columns = this.pane.metrics.map((metric) => {
-      if (metric.key === "weather_irradiance") {
-        const values = new Map(weather.map((hour) => [hour.valid_at, hour.shortwave_radiation_w_m2]));
-        return timestamps.map((timestamp) => values.get(timestamp) ?? null);
-      }
-      const column = data.column(metric.key);
-      const values = new Map(data.timestamps.map((timestamp, index) => [timestamp, column[index] ?? null]));
-      return timestamps.map((timestamp) => values.get(timestamp) ?? null);
-    });
-    const rawHero = data.column(this.options.heroKey);
-    const heroValues = new Map(data.timestamps.map((timestamp, index) => [timestamp, rawHero[index] ?? null]));
-    const heroColumn = rawHero.length ? timestamps.map((timestamp) => heroValues.get(timestamp) ?? null) : null;
+    const columns = this.pane.metrics.map((metric) => data.column(metric.key));
+    const hero = data.column(this.options.heroKey);
+    const heroColumn = hero.length ? hero : null;
     if (!this.projection) {
       this.producingColumn = heroColumn;
-      return [timestamps, ...columns] as uPlot.AlignedData;
+      return [data.timestamps, ...columns] as uPlot.AlignedData;
     }
     const withHero = heroColumn ? [heroColumn, ...columns] : columns;
-    const aligned = alignWithProjection(timestamps, withHero, this.projection);
+    const aligned = alignWithProjection(data.timestamps, withHero, this.projection);
     this.producingColumn = heroColumn ? aligned.columns[0] : null;
     const paneColumns = heroColumn ? aligned.columns.slice(1) : aligned.columns;
     return [aligned.timestamps, ...paneColumns, ...aligned.projected] as uPlot.AlignedData;
@@ -293,10 +276,7 @@ export class DayChart implements GroupMember {
         fill: isHero ? colour(stroke, 0.1) : "transparent",
         show: options.shown(metric),
         value: valueText(metric),
-        // The forecast arrives hourly. Draw irradiance as one smooth curve
-        // across those samples, including an occasional missing hour.
-        paths: metric.key === "weather_irradiance" ? uPlot.paths.spline?.() : undefined,
-        spanGaps: metric.key === "weather_irradiance",
+        spanGaps: false,
       });
     });
 
@@ -330,9 +310,6 @@ export class DayChart implements GroupMember {
     if (pane.units.length > 1) {
       axes.push(axisOptions(textSize, { scale: "y2", side: 1, grid: { show: false }, values: tickValues(pane.units[1]), size: axisSize }));
     }
-    if (pane.units.length > 2) {
-      axes.push(axisOptions(textSize, { scale: "y3", side: 1, grid: { show: false }, values: tickValues(pane.units[2]), size: axisSize }));
-    }
 
     const producing = () => this.producingColumn;
     // The ceiling is the inverter's rating in watts, so it belongs only on the
@@ -357,7 +334,7 @@ export class DayChart implements GroupMember {
     }
 
     const scales: uPlot.Scales = { x: { time: true } };
-    for (const scale of ["y", "y2", "y3"] as const) {
+    for (const scale of ["y", "y2"] as const) {
       const gated = pane.metrics.some((metric) => options.peaksWhileProducing(metric) && pane.scaleOf(metric) === scale);
       if (gated) {
         scales[scale] = {
@@ -462,7 +439,7 @@ export class DayChart implements GroupMember {
     if (index - 1 === this.yieldPosition && this.projection) {
       for (let offset = 0; offset < 3; offset++) chart.setSeries(this.pane.metrics.length + 1 + offset, { show: changed.show });
     }
-    if (index - 1 === this.yieldPosition || this.pane.metrics[index - 1].key === "weather_irradiance") {
+    if (index - 1 === this.yieldPosition) {
       // Showing either full-day series changes the opening window for every
       // chart in the group.
       this.shareProjectionEnd();

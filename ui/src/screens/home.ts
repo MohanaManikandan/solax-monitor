@@ -223,27 +223,6 @@ export function createHome(context: Context, state: AppState, controller: Contro
   const hero = context.hero;
   const panes = buildPanes(context.registry.metrics, hero.key);
   const pane = panes.main;
-  if (pane) {
-    const irradiance = {
-      key: "weather_irradiance",
-      label: "Irradiance",
-      unit: "W/m²",
-      section: "solar",
-      slots: { one: { index: 0, signed: false } },
-      scale: 1,
-      decimals: 0,
-      chart: { name: pane.name, hidden: true },
-      peak: null,
-      feature: null,
-      summary: null,
-      note: null,
-    } as unknown as Metric;
-    const position = pane.metrics.findIndex((metric) => metric.summary !== null);
-    const insertAt = position < 0 ? pane.metrics.length : position;
-    pane.metrics.splice(insertAt, 0, irradiance);
-    pane.colours.splice(insertAt, 0, "#a993ff");
-    if (!pane.units.includes(irradiance.unit)) pane.units.push(irradiance.unit);
-  }
   const featured = context.registry.metrics.filter((metric) => metric.feature);
   const heroCard = find(".hero");
   const heroValue = find("#hero-value");

@@ -11,7 +11,7 @@ export interface Pane {
   units: string[];
   metrics: Metric[];
   colours: string[];
-  scaleOf(metric: Metric): "y" | "y2" | "y3";
+  scaleOf(metric: Metric): "y" | "y2";
 }
 
 /** Groups the charted metrics by chart name, in first-appearance order. The
@@ -31,8 +31,8 @@ export function buildPanes(metrics: Metric[], heroKey: string): { main: Pane | n
 }
 
 function makePane(name: string, declared: Metric[]): Pane {
-  // The first unit reads off the left axis and later units read off the
-  // right. Left axis series go first, so they claim section colours first.
+  // The first unit reads off the left axis and the second off the right.
+  // Left axis series go first, so they claim section colours first.
   const units: string[] = [];
   for (const metric of declared) {
     if (!units.includes(metric.unit)) units.push(metric.unit);
@@ -56,10 +56,7 @@ function makePane(name: string, declared: Metric[]): Pane {
     units,
     metrics,
     colours,
-    scaleOf: (metric) => {
-      const index = units.indexOf(metric.unit);
-      return index === 0 ? "y" : index === 1 ? "y2" : "y3";
-    },
+    scaleOf: (metric) => metric.unit === units[0] ? "y" : "y2",
   };
 }
 
@@ -68,7 +65,6 @@ function makePane(name: string, declared: Metric[]): Pane {
 // total is named by the word its closing value is stated with, which reads
 // the same on any day, where "Generated today" would not.
 export function seriesName(metric: Metric): string {
-  if (metric.key === "weather_irradiance") return "Irradiance";
   if (metric.summary) {
     return metric.summary.charAt(0).toUpperCase() + metric.summary.slice(1);
   }
