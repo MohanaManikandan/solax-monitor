@@ -13,6 +13,7 @@ const SYSTEM_ROWS: Array<[string, string]> = [
   ["api_type", "API type"],
   ["poll_interval", "Polling every"],
 ];
+const SERIAL_MASK = "••••••••••••••";
 
 /** One row of a card: the live value and, for a metric with a peak, today's
  * peak in gold after it, reading as "240.0 V / 260.0 V". */
@@ -59,8 +60,8 @@ function sectionCard(name: string, title: string): HTMLElement {
 
 function paintSerialToggle(button: HTMLButtonElement, shown: boolean): void {
   button.innerHTML = shown
-    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>'
-    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M10.6 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a15.7 15.7 0 0 1-3.1 3.8M6.2 6.3C3.5 8.1 2 12 2 12s3.6 7 10 7a10 10 0 0 0 4-.8"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11h8M15 11h6M5 11l1.8-5.4A1.5 1.5 0 0 1 8.22 4.5h7.56a1.5 1.5 0 0 1 1.42 1.1L19 11"/><circle cx="7.5" cy="16.5" r="3"/><path d="M13.7 15.4a3 3 0 0 1 4.2 4.2M19.3 17.6a3 3 0 0 1-5.6-1.1M10.5 16.5a2 2 0 0 1 3 0M3 3l18 18"/></svg>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11h18M5 11l1.8-5.4A1.5 1.5 0 0 1 8.22 4.5h7.56a1.5 1.5 0 0 1 1.42 1.1L19 11"/><circle cx="7.5" cy="16.5" r="3"/><circle cx="16.5" cy="16.5" r="3"/><path d="M10.5 16.5a2 2 0 0 1 3 0"/></svg>';
   const action = shown ? "Hide" : "Show";
   button.setAttribute("aria-pressed", String(shown));
   button.setAttribute("aria-label", `${action} inverter number`);
@@ -111,6 +112,9 @@ export function createCards(context: Context): Cards {
   systemCard.id = "system-card";
   const systemValues = new Map<string, HTMLElement>();
   let showInverterNumber = false;
+  const inverterSerial = context.registry.site.inverter_serial || "unknown";
+  const serialMask = "•".repeat(Math.max(SERIAL_MASK.length, inverterSerial.length));
+  const serialWidth = Math.max(SERIAL_MASK.length, inverterSerial.length);
   try {
     showInverterNumber = localStorage.getItem("solax.show-inverter-number") === "true";
   } catch {
@@ -123,40 +127,51 @@ export function createCards(context: Context): Cards {
     row.innerHTML = '<span class="name"></span><span class="reading"><span class="live">–</span></span>';
     row.querySelector(".name")!.textContent = label;
     systemValues.set(key, row.querySelector(".live") as HTMLElement);
-    if (key === "inverter_serial") {
-      const value = systemValues.get(key)!;
-      value.textContent = showInverterNumber ? (context.registry.site.inverter_serial || "unknown") : "";
-      const toggle = document.createElement("button");
-      toggle.type = "button";
-      toggle.className = "serial-toggle";
-      paintSerialToggle(toggle, showInverterNumber);
-      toggle.addEventListener("click", () => {
-        showInverterNumber = !showInverterNumber;
-        value.textContent = showInverterNumber ? (context.registry.site.inverter_serial || "unknown") : "";
-        paintSerialToggle(toggle, showInverterNumber);
-        try {
-          localStorage.setItem("solax.show-inverter-number", String(showInverterNumber));
-        } catch {
-          // The current view still updates if persistence is unavailable.
-        }
-        const subtitle = document.getElementById("subtitle");
-        if (subtitle && document.documentElement.dataset.demo !== "true") {
-          subtitle.textContent = showInverterNumber && context.registry.site.inverter_serial
-            ? context.registry.site.inverter_serial + " on your local network"
-            : "Inverter on your local network";
-        }
-      });
-      row.querySelector(".name")!.appendChild(toggle);
-    }
     systemCard.appendChild(row);
+  }
+  const serialValue = systemValues.get("inverter_serial")!;
+  const serialToggle = document.getElementById("serial-toggle") as HTMLButtonElement | null;
+  serialValue.textContent = showInverterNumber ? inverterSerial : serialMask;
+  serialValue.style.width = `${serialWidth}ch`;
+  if (serialToggle) {
+    paintSerialToggle(serialToggle, showInverterNumber);
+    serialToggle.addEventListener("click", () => {
+      showInverterNumber = !showInverterNumber;
+      serialValue.textContent = showInverterNumber ? inverterSerial : serialMask;
+      paintSerialToggle(serialToggle, showInverterNumber);
+      try {
+        localStorage.setItem("solax.show-inverter-number", String(showInverterNumber));
+      } catch {
+        // The current view still updates if storage is blocked.
+      }
+      const subtitle = document.getElementById("subtitle");
+      if (subtitle && document.documentElement.dataset.demo !== "true") {
+        const serial = subtitle.querySelector<HTMLElement>(".serial-subtitle-value");
+        if (serial) serial.textContent = showInverterNumber ? inverterSerial : serialMask;
+      }
+    });
   }
   element.appendChild(systemCard);
   if (showInverterNumber && document.documentElement.dataset.demo !== "true") {
     const subtitle = document.getElementById("subtitle");
-    if (subtitle && context.registry.site.inverter_serial) subtitle.textContent = context.registry.site.inverter_serial + " on your local network";
+    if (subtitle) {
+      subtitle.replaceChildren();
+      const serial = document.createElement("span");
+      serial.className = "serial-subtitle-value";
+      serial.style.width = `${serialWidth}ch`;
+      serial.textContent = inverterSerial;
+      subtitle.append(serial, document.createTextNode(" on your local network"));
+    }
   } else if (document.documentElement.dataset.demo !== "true") {
     const subtitle = document.getElementById("subtitle");
-    if (subtitle) subtitle.textContent = "Inverter on your local network";
+    if (subtitle) {
+      subtitle.replaceChildren();
+      const serial = document.createElement("span");
+      serial.className = "serial-subtitle-value";
+      serial.style.width = `${serialWidth}ch`;
+      serial.textContent = serialMask;
+      subtitle.append(serial, document.createTextNode(" on your local network"));
+    }
   }
   systemValues.get("poll_interval")!.textContent = context.intervalSeconds + " s";
 

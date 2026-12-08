@@ -52,7 +52,7 @@ body {
   flex: 0 0 28px;
   width: 28px;
   height: 28px;
-  margin-left: 2px;
+  margin-left: 0;
   padding: 0;
   border: 0;
   border-radius: 6px;
@@ -60,13 +60,12 @@ body {
   color: var(--faint);
   cursor: pointer;
 }
-.serial-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.serial-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .serial-toggle:hover { color: var(--text); background: var(--surface); }
 .serial-toggle:focus-visible { outline: 2px solid var(--sun); outline-offset: 2px; }
-.stat[data-system="inverter_serial"] .name {
-  display: flex;
-  align-items: center;
-}
+.serial-toggle[aria-pressed="false"] { border: 1px solid var(--muted); background: color-mix(in srgb, var(--text) 8%, var(--well)); color: var(--text); }
+.serial-subtitle-value { display: inline-block; overflow: hidden; white-space: nowrap; vertical-align: bottom; }
+.stat[data-system="inverter_serial"] .reading .live { display: inline-block; overflow: hidden; text-align: right; white-space: nowrap; }
 
 .pill {
   display: inline-flex;
