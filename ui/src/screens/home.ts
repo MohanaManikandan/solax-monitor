@@ -303,6 +303,23 @@ export function createHome(context: Context, state: AppState, controller: Contro
     set("apparent", number(current.apparent_temperature_c));
     set("updated", timeOfDay(current.fetched_at, context.timezone));
 
+    const temperatures = weather.hours.flatMap((hour) => hour.temperature_c === null ? [] : [hour.temperature_c]);
+    set("high", temperatures.length ? `${Math.round(Math.max(...temperatures))}°C` : "–");
+    set("low", temperatures.length ? `${Math.round(Math.min(...temperatures))}°C` : "–");
+    const hasSunshineData = weather.hours.some((hour) => hour.direct_radiation_w_m2 !== null);
+    const sunshineSeconds = weather.hours.reduce((total, hour, index) => {
+      if ((hour.direct_radiation_w_m2 ?? 0) <= 120) return total;
+      const next = weather.hours[index + 1];
+      return total + (next ? Math.max(0, Math.min(3600, next.valid_at - hour.valid_at)) : 3600);
+    }, 0);
+    const sunshineMinutes = Math.round(sunshineSeconds / 60);
+    const sunshine = sunshineMinutes >= 60
+      ? `${Math.floor(sunshineMinutes / 60)} h ${sunshineMinutes % 60} m`
+      : `${sunshineMinutes} m`;
+    set("sunshine", hasSunshineData ? sunshine : "–");
+    const dayLabel = weatherCard.querySelector<HTMLElement>(".weather-day .weather-label");
+    if (dayLabel) dayLabel.textContent = state.selectedDate === state.today.today ? "Today" : displayDate(state.selectedDate);
+
     const radiation = current.shortwave_radiation_w_m2;
     set("irradiance", number(radiation));
     set("irradiance-detail", `Direct ${number(current.direct_radiation_w_m2)} · Diffuse ${number(current.diffuse_radiation_w_m2)}`);
