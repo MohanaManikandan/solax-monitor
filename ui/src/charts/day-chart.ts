@@ -1,6 +1,5 @@
 import uPlot from "uplot";
-import type { Metric } from "../api/bindings";
-import type { WeatherHour } from "../api/bindings/WeatherHour";
+import type { Metric, WeatherHour } from "../api/bindings";
 import type { DayData } from "../data/day-data";
 import { formatNumber } from "../format";
 import type { ProjectionPath } from "../projection-path";
@@ -296,7 +295,7 @@ export class DayChart implements GroupMember {
         value: valueText(metric),
         // The forecast arrives hourly. Draw irradiance as one smooth curve
         // across those samples, including an occasional missing hour.
-        paths: metric.key === "weather_irradiance" ? uPlot.paths.spline() : undefined,
+        paths: metric.key === "weather_irradiance" ? uPlot.paths.spline?.() : undefined,
         spanGaps: metric.key === "weather_irradiance",
       });
     });

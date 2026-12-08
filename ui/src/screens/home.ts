@@ -1,5 +1,5 @@
 import type { DaySummary, Metric, Projection } from "../api/bindings";
-import type { WeatherHour } from "../api/bindings/WeatherHour";
+import type { WeatherHour } from "../api/bindings";
 import type { Context } from "../app/context";
 import type { Controller } from "../app/controller";
 import type { AppState } from "../app/state";

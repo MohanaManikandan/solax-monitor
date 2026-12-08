@@ -213,6 +213,7 @@ async fn fetch_weather(
         ..Default::default()
     };
     let response = client.forecast(options).await.context("requesting hourly Open-Meteo forecast")?;
+    let fetched_at = chrono::Utc::now().timestamp();
     let now = chrono::Utc::now().with_timezone(&timezone).date_naive();
     let dates = [now, now + chrono::Duration::days(1)];
     let mut rows = Vec::new();
@@ -227,6 +228,7 @@ async fn fetch_weather(
         let number = |key: &str| step.values.get(key).and_then(|value| value.value.as_f64());
         rows.push(WeatherHour {
             valid_at: at.timestamp(),
+            fetched_at,
             temperature_c: number("temperature_2m"),
             apparent_temperature_c: number("apparent_temperature"),
             weather_code: number("weather_code").map(|value| value as i64),
