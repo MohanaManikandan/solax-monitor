@@ -709,6 +709,8 @@ body.stale #updated { color: var(--alert); }
   white-space: nowrap;
 }
 .solar-times[hidden] { display: none; }
+html[data-tab="month"] #solar-times,
+html[data-tab="year"] #solar-times { display: none; }
 .solar-times > .solar-event { position: relative; display: inline-flex; align-items: center; gap: 4px; outline: none; cursor: default; }
 .solar-event img { display: block; width: 18px; height: 18px; }
 .solar-event + .solar-event { margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--hairline); }

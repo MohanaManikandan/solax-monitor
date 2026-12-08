@@ -48,6 +48,7 @@ async function start(): Promise<void> {
       screens[current.tab].hide();
     }
     current = next;
+    document.documentElement.dataset.tab = next.tab;
     remembered[next.tab] = location.hash || "#/";
     paintTabs(document.getElementById("tabs") as HTMLElement, next, state.today.today, remembered);
     screens[next.tab].show(next.param);
