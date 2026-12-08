@@ -152,7 +152,10 @@ export class DayChart implements GroupMember {
     if (!this.group.zoomed || view.min === null || view.min === undefined || view.max === null || view.max === undefined) {
       this.resetWindow();
     } else {
-      this.plot.setScale("x", { min: view.min, max: following ? Math.max(Date.now() / 1000, this.drawnLatest ?? 0) : view.max });
+      const liveMax = Math.max(Date.now() / 1000, this.drawnLatest ?? 0);
+      const sunsetAt = this.data && this.options.isToday(this.data.date) ? this.options.solarTimes().sunsetAt : null;
+      const max = following && sunsetAt !== null ? Math.min(liveMax, sunsetAt) : following ? liveMax : view.max;
+      this.plot.setScale("x", { min: view.min, max });
     }
   }
 
@@ -184,6 +187,7 @@ export class DayChart implements GroupMember {
           ? solarTimes.sunsetAt ?? weatherHours[weatherHours.length - 1]?.valid_at ?? this.group.projectionEnd
           : this.group.projectionEnd,
         sunriseAt: solarTimes.sunriseAt,
+        sunsetAt: solarTimes.sunsetAt,
         sunriseStart: fullDay ? solarTimes.sunriseAt ?? weatherHours[0]?.valid_at : null,
         fullDay,
       }),
