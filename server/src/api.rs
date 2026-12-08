@@ -26,6 +26,7 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub registry: Arc<Registry>,
     pub store: Store,
+    pub location_id: i64,
     pub solar_windows: Arc<std::sync::RwLock<BTreeMap<NaiveDate, Window>>>,
     pub updates: broadcast::Sender<Arc<solax_api::LiveEvent>>,
     pub curves: crate::projection::CurveCache,

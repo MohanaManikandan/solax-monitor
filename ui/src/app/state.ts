@@ -1,4 +1,4 @@
-import type { Curve, Now } from "../api/bindings";
+import type { Curve, Now, Weather } from "../api/bindings";
 import type { DayData } from "../data/day-data";
 import type { DaysIndex } from "../data/days-index";
 import type { TodayTracker } from "../data/today";
@@ -10,6 +10,7 @@ type Listener = () => void;
 export class AppState {
   now: Now | null = null;
   curve: Curve | null = null;
+  weather: Weather | null = null;
   selectedDate: string;
   day: DayData | null = null;
   sleeping = false;

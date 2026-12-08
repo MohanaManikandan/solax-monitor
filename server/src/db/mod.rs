@@ -40,6 +40,29 @@ pub struct SolarDay {
     pub sunset: NaiveTime,
 }
 
+/// The latest Open-Meteo values saved for one forecast hour at one location.
+#[derive(Debug, Clone, Default)]
+pub struct WeatherHour {
+    pub valid_at: i64,
+    pub fetched_at: i64,
+    pub temperature_c: Option<f64>,
+    pub apparent_temperature_c: Option<f64>,
+    pub weather_code: Option<i64>,
+    pub is_day: Option<bool>,
+    pub shortwave_radiation_w_m2: Option<f64>,
+    pub direct_radiation_w_m2: Option<f64>,
+    pub diffuse_radiation_w_m2: Option<f64>,
+    pub uv_index: Option<f64>,
+    pub cloud_cover_pct: Option<f64>,
+    pub relative_humidity_pct: Option<f64>,
+    pub dew_point_c: Option<f64>,
+    pub wind_speed_kmh: Option<f64>,
+    pub wind_direction_deg: Option<f64>,
+    pub wind_gusts_kmh: Option<f64>,
+    pub precipitation_mm: Option<f64>,
+    pub precipitation_probability_pct: Option<f64>,
+}
+
 #[derive(Clone)]
 pub struct Store {
     connection: Arc<Mutex<Connection>>,
@@ -193,6 +216,28 @@ impl Store {
                 sunset      INTEGER NOT NULL,
                 fetched_at  INTEGER NOT NULL,
                 PRIMARY KEY (location_id, local_date)
+             ) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS weather_hourly (
+                location_id INTEGER NOT NULL REFERENCES inverter_locations(id),
+                valid_at INTEGER NOT NULL,
+                fetched_at INTEGER NOT NULL,
+                temperature_c REAL,
+                apparent_temperature_c REAL,
+                weather_code INTEGER,
+                is_day INTEGER,
+                shortwave_radiation_w_m2 REAL,
+                direct_radiation_w_m2 REAL,
+                diffuse_radiation_w_m2 REAL,
+                uv_index REAL,
+                cloud_cover_pct REAL,
+                relative_humidity_pct REAL,
+                dew_point_c REAL,
+                wind_speed_kmh REAL,
+                wind_direction_deg REAL,
+                wind_gusts_kmh REAL,
+                precipitation_mm REAL,
+                precipitation_probability_pct REAL,
+                PRIMARY KEY (location_id, valid_at)
              ) WITHOUT ROWID;",
         )?;
         connection.execute_batch(daily::CREATE_TABLE)?;
@@ -290,6 +335,73 @@ impl Store {
         }
         transaction.commit()?;
         Ok(())
+    }
+
+    /// Save the latest forecast for each valid hour. Rows from earlier dates
+    /// remain available for historical weather views.
+    pub fn upsert_weather_hours(&self, location_id: i64, hours: &[WeatherHour]) -> Result<()> {
+        if hours.is_empty() { return Ok(()); }
+        let mut connection = self.connection.lock().unwrap();
+        let transaction = connection.transaction()?;
+        let fetched_at = chrono::Utc::now().timestamp();
+        for hour in hours {
+            transaction.execute(
+                "INSERT INTO weather_hourly (
+                    location_id, valid_at, fetched_at, temperature_c, apparent_temperature_c,
+                    weather_code, is_day, shortwave_radiation_w_m2, direct_radiation_w_m2,
+                    diffuse_radiation_w_m2, uv_index, cloud_cover_pct, relative_humidity_pct,
+                    dew_point_c, wind_speed_kmh, wind_direction_deg, wind_gusts_kmh,
+                    precipitation_mm, precipitation_probability_pct
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                           ?15, ?16, ?17, ?18, ?19)
+                 ON CONFLICT(location_id, valid_at) DO UPDATE SET
+                    fetched_at=excluded.fetched_at, temperature_c=excluded.temperature_c,
+                    apparent_temperature_c=excluded.apparent_temperature_c,
+                    weather_code=excluded.weather_code, is_day=excluded.is_day,
+                    shortwave_radiation_w_m2=excluded.shortwave_radiation_w_m2,
+                    direct_radiation_w_m2=excluded.direct_radiation_w_m2,
+                    diffuse_radiation_w_m2=excluded.diffuse_radiation_w_m2,
+                    uv_index=excluded.uv_index, cloud_cover_pct=excluded.cloud_cover_pct,
+                    relative_humidity_pct=excluded.relative_humidity_pct,
+                    dew_point_c=excluded.dew_point_c, wind_speed_kmh=excluded.wind_speed_kmh,
+                    wind_direction_deg=excluded.wind_direction_deg,
+                    wind_gusts_kmh=excluded.wind_gusts_kmh, precipitation_mm=excluded.precipitation_mm,
+                    precipitation_probability_pct=excluded.precipitation_probability_pct",
+                params![location_id, hour.valid_at, fetched_at, hour.temperature_c,
+                    hour.apparent_temperature_c, hour.weather_code, hour.is_day.map(|value| if value { 1_i64 } else { 0_i64 }),
+                    hour.shortwave_radiation_w_m2, hour.direct_radiation_w_m2,
+                    hour.diffuse_radiation_w_m2, hour.uv_index, hour.cloud_cover_pct,
+                    hour.relative_humidity_pct, hour.dew_point_c, hour.wind_speed_kmh,
+                    hour.wind_direction_deg, hour.wind_gusts_kmh, hour.precipitation_mm,
+                    hour.precipitation_probability_pct],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn weather_hours(&self, location_id: i64, from: i64, to: i64) -> Result<Vec<WeatherHour>> {
+        let connection = self.connection.lock().unwrap();
+        let mut statement = connection.prepare(
+            "SELECT valid_at, fetched_at, temperature_c, apparent_temperature_c, weather_code, is_day,
+                    shortwave_radiation_w_m2, direct_radiation_w_m2, diffuse_radiation_w_m2,
+                    uv_index, cloud_cover_pct, relative_humidity_pct, dew_point_c, wind_speed_kmh,
+                    wind_direction_deg, wind_gusts_kmh, precipitation_mm, precipitation_probability_pct
+             FROM weather_hourly WHERE location_id=?1 AND valid_at>=?2 AND valid_at<?3 ORDER BY valid_at",
+        )?;
+        let rows = statement.query_map(params![location_id, from, to], |row| {
+            Ok(WeatherHour {
+                valid_at: row.get(0)?, fetched_at: row.get(1)?,
+                temperature_c: row.get(2)?, apparent_temperature_c: row.get(3)?,
+                weather_code: row.get(4)?, is_day: row.get::<_, Option<i64>>(5)?.map(|v| v != 0),
+                shortwave_radiation_w_m2: row.get(6)?, direct_radiation_w_m2: row.get(7)?,
+                diffuse_radiation_w_m2: row.get(8)?, uv_index: row.get(9)?, cloud_cover_pct: row.get(10)?,
+                relative_humidity_pct: row.get(11)?, dew_point_c: row.get(12)?, wind_speed_kmh: row.get(13)?,
+                wind_direction_deg: row.get(14)?, wind_gusts_kmh: row.get(15)?, precipitation_mm: row.get(16)?,
+                precipitation_probability_pct: row.get(17)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(anyhow::Error::from)
     }
 
     /// SQLite keeps the space a cleanup frees inside the file, and the

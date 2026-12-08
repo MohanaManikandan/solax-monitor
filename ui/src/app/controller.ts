@@ -71,12 +71,18 @@ export class Controller {
   async selectDay(date: string): Promise<void> {
     const sequence = ++loadSequence;
     this.state.selectedDate = date;
+    this.state.weather = null;
     this.state.loadError = null;
     this.state.notify();
     try {
       const day = this.pastDays.get(date) ?? (await this.fetchDay(date));
       if (sequence !== loadSequence) return;
       this.state.day = DayData.fromDay(day, this.context.chartKeys, this.context.intervalSeconds);
+      this.context.transport.weather(date).then((weather) => {
+        if (sequence !== loadSequence) return;
+        this.state.weather = weather;
+        this.state.notify();
+      }).catch((error) => console.error("loading hourly weather failed", error));
     } catch (error) {
       if (sequence !== loadSequence) return;
       this.state.loadError = String(error);

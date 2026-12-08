@@ -7,6 +7,7 @@ import { ChartGroup } from "../charts/group";
 import { createLegend } from "../charts/legend";
 import { buildPanes, seriesShown, type Pane } from "../charts/panes";
 import { chartHeights } from "../charts/sizing";
+import { pixelRatio } from "../charts/theme";
 import { formatNumber, timeOfDay } from "../format";
 import { pathKey, projectionPath } from "../projection-path";
 import { projectionLine } from "../projection-text";
@@ -40,6 +41,27 @@ export function meterCaption(watts: number, limitWatts: number, countdownSeconds
   return Math.round(fraction * 100) + "% of the inverter's limit";
 }
 
+function weatherLabel(code: number): string {
+  if (code === 0) return "Clear";
+  if ([1, 2].includes(code)) return "Partly cloudy";
+  if (code === 3) return "Overcast";
+  if ([45, 48].includes(code)) return "Fog";
+  if (code >= 51 && code <= 67) return "Rain";
+  if (code >= 71 && code <= 77) return "Snow";
+  if (code >= 80 && code <= 82) return "Showers";
+  if (code >= 95) return "Thunderstorm";
+  return "Cloudy";
+}
+
+function weatherGlyph(code: number | null): string {
+  if (code === null) return "·";
+  if (code === 0) return "☀";
+  if ([1, 2].includes(code)) return "◐";
+  if (code >= 51 && code <= 82) return "☂";
+  if (code >= 95) return "ϟ";
+  return "☁";
+}
+
 /** Which chart sits under the power chart, remembered per device. */
 const COMPANION_STORAGE_KEY = "solax.companion-chart";
 
@@ -67,6 +89,17 @@ function boxHeight(element: Element | null): number {
 }
 
 const MARKUP = `
+  <section class="card weather-card" aria-label="Current weather">
+    <div class="weather-tiles">
+      <div class="weather-tile weather-current"><span class="weather-label">Now</span><strong data-weather="temperature">–</strong><small data-weather="condition">Forecast loading</small></div>
+      <div class="weather-tile"><span class="weather-label">Feels like</span><strong data-weather="apparent">–</strong></div>
+      <div class="weather-tile"><span class="weather-label">Irradiance</span><strong data-weather="irradiance">–</strong></div>
+      <div class="weather-tile"><span class="weather-label">Cloud cover</span><strong data-weather="cloud">–</strong></div>
+      <div class="weather-tile"><span class="weather-label">UV index</span><strong data-weather="uv">–</strong></div>
+      <div class="weather-tile"><span class="weather-label">Humidity</span><strong data-weather="humidity">–</strong></div>
+      <div class="weather-tile"><span class="weather-label">Wind</span><strong data-weather="wind">–</strong></div>
+    </div>
+  </section>
   <section class="card hero loading">
     <div class="hero-caption">
       <span>Producing now</span>
@@ -90,6 +123,10 @@ const MARKUP = `
       <div class="legend main-legend"></div>
     </div>
     <div id="chart"></div>
+    <div class="weather-strip">
+      <div class="weather-timeline" aria-label="Hourly weather in the chart window"></div>
+      <small class="weather-credit">Weather data by Open-Meteo</small>
+    </div>
     <div class="chart-key" hidden>
       <span class="key at-limit">At the inverter's limit</span>
       <span class="key derating">Heat derating</span>
@@ -117,6 +154,9 @@ export function createHome(context: Context, state: AppState, controller: Contro
   element.hidden = true;
   element.innerHTML = MARKUP;
   const find = <Found extends HTMLElement>(selector: string) => element.querySelector(selector) as Found;
+  const weatherCard = find<HTMLElement>(".weather-card");
+  const weatherTimeline = find<HTMLElement>(".weather-timeline");
+  const weatherStrip = find<HTMLElement>(".weather-strip");
 
   const hero = context.hero;
   const panes = buildPanes(context.registry.metrics, hero.key);
@@ -161,6 +201,41 @@ export function createHome(context: Context, state: AppState, controller: Contro
   }
 
   const shown = (metric: Metric) => seriesShown(metric, state.toggles);
+  const paintWeather = () => {
+    const weather = state.weather;
+    if (!weather) return;
+    const nowSeconds = Date.now() / 1000;
+    const current = [...weather.hours].reverse().find((hour) => hour.valid_at <= nowSeconds) ?? weather.hours[0];
+    const set = (key: string, value: string) => {
+      const target = weatherCard.querySelector<HTMLElement>(`[data-weather="${key}"]`);
+      if (target) target.textContent = value;
+    };
+    set("temperature", current?.temperature_c == null ? "–" : `${Math.round(current.temperature_c)}°`);
+    set("condition", current?.weather_code == null ? "No forecast" : weatherLabel(current.weather_code));
+    set("apparent", current?.apparent_temperature_c == null ? "–" : `${Math.round(current.apparent_temperature_c)}°`);
+    set("irradiance", current?.shortwave_radiation_w_m2 == null ? "–" : `${Math.round(current.shortwave_radiation_w_m2)} W/m²`);
+    set("cloud", current?.cloud_cover_pct == null ? "–" : `${Math.round(current.cloud_cover_pct)}%`);
+    set("uv", current?.uv_index == null ? "–" : current.uv_index.toFixed(1));
+    set("humidity", current?.relative_humidity_pct == null ? "–" : `${Math.round(current.relative_humidity_pct)}%`);
+    set("wind", current?.wind_speed_kmh == null ? "–" : `${Math.round(current.wind_speed_kmh)} km/h`);
+    const plot = (mainElement as HTMLElement & { solaxPlot?: { valToPos(value: number, scale: string, canvasPixels?: boolean): number; bbox: { left: number }; scales?: { x?: { min?: number; max?: number } } } }).solaxPlot;
+    const axis = plot?.scales?.x;
+    const min = axis?.min ?? (state.day?.timestamps[0] ?? weather.hours[0]?.valid_at ?? -Infinity);
+    const max = axis?.max ?? (state.day?.latest() ?? nowSeconds);
+    const points = weather.hours.filter((hour) => hour.valid_at >= min && hour.valid_at <= max);
+    weatherTimeline.replaceChildren(...points.map((hour) => {
+      const item = document.createElement("div");
+      item.className = "weather-hour";
+      item.innerHTML = '<span class="weather-hour-icon"></span><b class="weather-hour-temp"></b>';
+      item.style.left = plot
+        ? `${plot.bbox.left / pixelRatio() + plot.valToPos(hour.valid_at, "x")}px`
+        : `${((hour.valid_at - min) / Math.max(1, max - min)) * 100}%`;
+      item.querySelector(".weather-hour-icon")!.textContent = weatherGlyph(hour.weather_code);
+      item.querySelector(".weather-hour-temp")!.textContent = hour.temperature_c == null ? "–" : `${Math.round(hour.temperature_c)}°`;
+      item.title = weatherLabel(hour.weather_code ?? -1);
+      return item;
+    }));
+  };
   // The two charts share one window: zooming either zooms both.
   const group = new ChartGroup();
   let visible = false;
@@ -179,6 +254,14 @@ export function createHome(context: Context, state: AppState, controller: Contro
     onSeriesToggle: (key: string, show: boolean) => {
       state.toggles.set(key, show);
       legend();
+      paintWeather();
+    },
+    onWindowChange: paintWeather,
+    onPlotReady: (root: HTMLElement) => {
+      if (!isMain) return;
+      const liveReadout = root.querySelector<HTMLElement>(".u-legend");
+      const plotArea = root.querySelector<HTMLElement>(".u-wrap");
+      root.insertBefore(weatherStrip, liveReadout ?? plotArea?.nextSibling ?? null);
     },
     peaksWhileProducing: (metric: Metric) => metric.peak === "while_producing",
     group,
@@ -294,6 +377,7 @@ export function createHome(context: Context, state: AppState, controller: Contro
       boxHeight(companionHead) +
       boxHeight(chartKey) +
       boxHeight(chartNote) +
+      boxHeight(weatherStrip) +
       legends;
     const heights = chartHeights({
       viewportWidth: window.innerWidth,
@@ -445,6 +529,7 @@ export function createHome(context: Context, state: AppState, controller: Contro
     paintHero();
     paintDayNav();
     paintNote();
+    paintWeather();
     cards.paint(state.now);
     paintCharts();
   };

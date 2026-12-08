@@ -91,6 +91,9 @@ async fn main() -> Result<()> {
         timezone,
         solar_windows.clone(),
     ));
+    tokio::spawn(weather::refresh_weather_forever(
+        store.clone(), location_id, config.weather, timezone, solar_windows.clone(),
+    ));
 
     let (updates, _) = tokio::sync::broadcast::channel(64);
 
@@ -98,6 +101,7 @@ async fn main() -> Result<()> {
         config: config.clone(),
         registry: registry.clone(),
         store: store.clone(),
+        location_id,
         solar_windows,
         updates: updates.clone(),
         curves: projection::CurveCache::default(),

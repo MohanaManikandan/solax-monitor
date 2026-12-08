@@ -13,3 +13,5 @@ export type { Reading } from "../../../crates/solax-api/bindings/Reading";
 export type { Registry } from "../../../crates/solax-api/bindings/Registry";
 export type { Section } from "../../../crates/solax-api/bindings/Section";
 export type { Stretches } from "../../../crates/solax-api/bindings/Stretches";
+export type { Weather } from "../../../crates/solax-api/bindings/Weather";
+export type { WeatherHour } from "../../../crates/solax-api/bindings/WeatherHour";

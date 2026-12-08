@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Curve, Day, Metric, Now, Registry } from "../api/bindings";
+import type { Curve, Day, Metric, Now, Registry, Weather } from "../api/bindings";
 import type { LiveHandlers, Transport } from "../api/transport";
 import { DaysIndex } from "../data/days-index";
 import { TodayTracker } from "../data/today";
@@ -54,6 +54,7 @@ function fakeServer() {
       if (server.dayFails) throw new Error("/day answered 500");
       return { date, from: 0, to: 0, count: 0, bucket_seconds: null, ts: [], series: {}, peaks: {}, closing: {}, stretches: { at_limit: [], derating: [] } };
     },
+    weather: async (date): Promise<Weather> => ({ date, sunrise_at: null, sunset_at: null, hours: [] }),
     days: async () => {
       if (server.historyFails) throw new Error("/days answered 500");
       return [];

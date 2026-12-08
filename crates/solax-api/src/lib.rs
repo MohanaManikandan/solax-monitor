@@ -10,6 +10,7 @@ mod now;
 mod projection;
 mod reading;
 mod registry;
+mod weather;
 
 pub use curve::Curve;
 pub use day::{Day, DaySummary, Stretches};
@@ -17,3 +18,4 @@ pub use now::{LiveEvent, Now, PollWindow, PollerState};
 pub use projection::Projection;
 pub use reading::{Device, Fault, FaultCode, Health, MetricValue, Reading, Severity};
 pub use registry::{Chart, DataSlots, Feature, Metric, Peak, Registry, Roles, Section, Site};
+pub use weather::{Weather, WeatherHour};

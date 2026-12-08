@@ -286,6 +286,7 @@ pub fn app_state() -> (tempfile::TempDir, crate::api::AppState) {
         config,
         registry: registry(),
         store,
+        location_id,
         solar_windows,
         updates,
         curves: crate::projection::CurveCache::default(),

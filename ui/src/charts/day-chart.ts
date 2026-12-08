@@ -33,6 +33,8 @@ export interface DayChartOptions {
   isToday(date: string): boolean;
   shown(metric: Metric): boolean;
   onSeriesToggle(key: string, shown: boolean): void;
+  onWindowChange?(): void;
+  onPlotReady?(root: HTMLElement): void;
   peaksWhileProducing(metric: Metric): boolean;
   /** Charts that share this one's window and zoom; alone when absent. */
   group?: ChartGroup;
@@ -165,6 +167,8 @@ export class DayChart implements GroupMember {
     this.group.followsLive = false;
     const data = this.data;
     const hero = data.column(this.options.heroKey);
+    const solarTimes = this.options.solarTimes();
+    const generated = this.yieldPosition >= 0 && this.options.shown(this.pane.metrics[this.yieldPosition]);
     this.plot.setScale(
       "x",
       defaultWindow({
@@ -174,8 +178,10 @@ export class DayChart implements GroupMember {
         dayStart: data.from,
         nowSeconds: Date.now() / 1000,
         // Shared, so every chart in the group opens on the same window.
-        projectionEnd: this.group.projectionEnd,
-        sunriseAt: this.options.solarTimes().sunriseAt,
+        projectionEnd: generated && this.options.isToday(data.date)
+          ? solarTimes.sunsetAt ?? this.group.projectionEnd
+          : this.group.projectionEnd,
+        sunriseAt: solarTimes.sunriseAt,
       }),
     );
   }
@@ -187,7 +193,17 @@ export class DayChart implements GroupMember {
     if (this.yieldPosition < 0) return;
     const path = this.projection;
     const shown = this.options.shown(this.pane.metrics[this.yieldPosition]);
-    this.group.projectionEnd = path && shown ? path.timestamps[path.timestamps.length - 1] : null;
+    if (!shown) {
+      this.group.projectionEnd = null;
+      return;
+    }
+    const projectedEnd = path?.timestamps[path.timestamps.length - 1] ?? null;
+    const sunset = this.data && this.options.isToday(this.data.date)
+      ? this.options.solarTimes().sunsetAt
+      : null;
+    this.group.projectionEnd = sunset === null
+      ? projectedEnd
+      : Math.max(projectedEnd ?? sunset, sunset);
   }
 
   /** Switches a line, as its legend entry does. */
@@ -364,7 +380,9 @@ export class DayChart implements GroupMember {
           // reports its starting range; that is not passed on.
           setScale: [
             (chart, key) => {
-              if (key !== "x" || chart.status !== 1) return;
+              if (key !== "x") return;
+              options.onWindowChange?.();
+              if (chart.status !== 1) return;
               const { min, max } = chart.scales.x;
               if (min === null || min === undefined || max === null || max === undefined) return;
               this.group.moved(this, min, max);
@@ -379,6 +397,7 @@ export class DayChart implements GroupMember {
     this.plot = plot;
     // Lets the page check read what the chart draws.
     Object.assign(this.element, { solaxPlot: plot });
+    options.onPlotReady?.(plot.root as HTMLElement);
 
     // The projection's three series follow the yield line's own legend
     // entry, so they stay out of the readout under the chart.

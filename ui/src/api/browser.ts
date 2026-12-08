@@ -1,4 +1,4 @@
-import type { Curve, Day, DaySummary, LiveEvent, Now, Registry } from "./bindings";
+import type { Curve, Day, DaySummary, LiveEvent, Now, Registry, Weather } from "./bindings";
 import type { LiveHandlers, Transport } from "./transport";
 
 /** The browser's way in: the page's own origin, signed in by its cookie. */
@@ -14,6 +14,7 @@ export class BrowserTransport implements Transport {
   registry() { return this.get<Registry>("/registry"); }
   now() { return this.get<Now>("/now"); }
   curve() { return this.get<Curve>("/curve"); }
+  weather(date: string) { return this.get<Weather>("/weather?" + new URLSearchParams({ date })); }
 
   day(date: string, points?: number) {
     const query = new URLSearchParams({ date });

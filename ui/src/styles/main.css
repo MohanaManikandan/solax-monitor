@@ -384,6 +384,19 @@ body.stale .hero-extra .value { color: var(--faint); }
 
 .chart-card { min-width: 0; }
 
+.weather-card { min-width: 0; padding: 12px 14px; overflow: hidden; }
+.weather-tiles { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; }
+.weather-tile { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.weather-label { color: var(--muted); font-size: 11px; }
+.weather-tile strong { font-size: 17px; font-weight: 550; white-space: nowrap; }
+.weather-tile small { color: var(--muted); font-size: 11px; }
+.weather-strip { display: block; width: 100%; }
+.weather-timeline { position: relative; width: 100%; height: 44px; overflow: hidden; padding: 3px 0 5px; }
+.weather-hour { position: absolute; top: 3px; display: flex; flex-direction: column; align-items: center; gap: 3px; width: 42px; transform: translateX(-50%); color: var(--muted); font-size: 10px; }
+.weather-hour-icon { color: var(--sun); font-size: 17px; line-height: 19px; }
+.weather-hour-temp { color: var(--text); font-size: 12px; }
+.weather-credit { display: block; margin: 2px 0 0; text-align: right; color: var(--faint); font-size: 9px; }
+
 /* The key to the stretches marked on the power chart, each swatch the
    colour of its strip along the chart's foot. Padding, not margins: the
    chart's sizing counts this box even while it is hidden. */
@@ -554,17 +567,18 @@ body.stale #updated { color: var(--alert); }
      extra height goes to the row under the hero, not the hero's own. */
   .screen {
     grid-template-columns: minmax(330px, 3fr) minmax(0, 7fr);
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto auto 1fr;
     align-items: start;
   }
 
-  .screen > .hero { grid-column: 1; grid-row: 1; }
+  .screen > .weather-card { grid-column: 1 / -1; grid-row: 1; }
+  .screen > .hero { grid-column: 1; grid-row: 2; }
 
   /* The reading cards stack down the left under the hero, two abreast when
      the column has room, each as tall as its rows. */
   .screen > .sections {
     grid-column: 1;
-    grid-row: 2;
+    grid-row: 3;
     grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
     align-self: start;
   }
@@ -573,9 +587,17 @@ body.stale #updated { color: var(--alert); }
      letterbox under them. */
   .screen > .chart-card {
     grid-column: 2;
-    grid-row: 1 / 3;
+    grid-row: 2 / 4;
     align-self: start;
   }
+}
+
+@media (max-width: 760px) {
+  .weather-card { padding: 10px 12px; }
+  .weather-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 8px; }
+  .weather-current { grid-column: span 2; }
+  .weather-label, .weather-tile small { font-size: 10px; }
+  .weather-tile strong { font-size: 15px; }
 }
 
 @media (min-width: 2000px) {
