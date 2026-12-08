@@ -153,51 +153,61 @@ const MARKUP = `
     <p class="muted chart-note">Loading today's readings.</p>
   </section>
   <section class="card weather-card" aria-label="Current weather">
-    <div class="weather-tiles">
-      <div class="weather-now">
-        <div class="weather-now-icon" data-weather="icon"></div>
-        <div class="weather-now-copy">
-          <span class="weather-label">Weather now</span>
-          <div class="weather-now-temperature"><strong data-weather="temperature">–</strong><span>°C</span></div>
-          <div class="weather-condition" data-weather="condition">Forecast loading</div>
-          <small>Feels like <span data-weather="apparent">–</span>°C</small>
-          <small class="weather-update">Updated <span data-weather="updated">–</span></small>
+    <div class="weather-layout">
+      <div class="weather-overview">
+        <div class="weather-now">
+          <div class="weather-now-icon" data-weather="icon"></div>
+          <div class="weather-now-copy">
+            <span class="weather-label">Weather now</span>
+            <div class="weather-now-temperature"><strong data-weather="temperature">–</strong><span>°C</span></div>
+            <div class="weather-condition" data-weather="condition">Forecast loading</div>
+            <small>Feels like <span data-weather="apparent">–</span>°C</small>
+            <small class="weather-update">Open-Meteo · updated <span data-weather="updated">–</span></small>
+          </div>
+        </div>
+        <div class="weather-day">
+          <span class="weather-label">Today</span>
+          <div><strong class="weather-high" data-weather="high">–</strong><small>high</small></div>
+          <div><strong class="weather-low" data-weather="low">–</strong><small>low</small></div>
+          <div><strong class="weather-sunshine" data-weather="sunshine">–</strong><small>sunshine</small></div>
         </div>
       </div>
-      <article class="weather-tile">
-        <span class="weather-label">Irradiance</span>
-        <div class="weather-value"><strong data-weather="irradiance">–</strong><small>W/m²</small></div>
-        <div class="weather-meter"><i data-weather="irradiance-bar"></i></div>
-        <small data-weather="irradiance-detail">Direct – · Diffuse –</small>
-      </article>
-      <article class="weather-tile">
-        <span class="weather-label">Cloud cover</span>
-        <div class="weather-value"><strong data-weather="cloud">–</strong><small>%</small></div>
-        <div class="weather-meter"><i data-weather="cloud-bar"></i></div>
-        <small data-weather="cloud-detail">Low – · Mid – · High –</small>
-      </article>
-      <article class="weather-tile">
-        <span class="weather-label">UV index</span>
-        <div class="weather-value"><strong data-weather="uv">–</strong></div>
-        <div class="weather-meter uv-meter"><i data-weather="uv-marker"></i></div>
-        <small data-weather="uv-level">–</small>
-      </article>
-      <article class="weather-tile">
-        <span class="weather-label">Humidity</span>
-        <div class="weather-value"><strong data-weather="humidity">–</strong><small>%</small></div>
-        <div class="weather-meter"><i data-weather="humidity-bar"></i></div>
-        <small>Dew point <span data-weather="dew">–</span>°C</small>
-      </article>
-      <article class="weather-tile">
-        <span class="weather-label">Wind</span>
-        <div class="weather-value"><strong data-weather="wind">–</strong><small>km/h</small></div>
-        <small><span data-weather="wind-direction">–</span> · gusts <span data-weather="gusts">–</span> km/h</small>
-      </article>
-      <article class="weather-tile">
-        <span class="weather-label">Rain</span>
-        <div class="weather-value"><strong data-weather="rain">–</strong><small>mm</small></div>
-        <small data-weather="rain-chance">–</small>
-      </article>
+      <div class="weather-tiles">
+        <article class="weather-tile irradiance-tile">
+          <span class="weather-tile-label"><img src="/assets/weather-irradiance.svg" alt=""><span>Irradiance</span></span>
+          <div class="weather-value"><strong data-weather="irradiance">–</strong><small>W/m²</small></div>
+          <div class="weather-meter"><i data-weather="irradiance-bar"></i></div>
+          <small data-weather="irradiance-detail">Direct – · Diffuse –</small>
+        </article>
+        <article class="weather-tile cloud-tile">
+          <span class="weather-tile-label"><img src="/assets/weather-cloud-cover.svg" alt=""><span>Cloud cover</span></span>
+          <div class="weather-value"><strong data-weather="cloud">–</strong><small>%</small></div>
+          <div class="weather-meter"><i data-weather="cloud-bar"></i></div>
+          <small data-weather="cloud-detail">Low – · Mid – · High –</small>
+        </article>
+        <article class="weather-tile uv-tile">
+          <span class="weather-tile-label"><img src="/assets/weather-uv-index.svg" alt=""><span>UV index</span></span>
+          <div class="weather-value"><strong data-weather="uv">–</strong></div>
+          <div class="weather-meter uv-meter"><i data-weather="uv-marker"></i></div>
+          <small data-weather="uv-level">–</small>
+        </article>
+        <article class="weather-tile humidity-tile">
+          <span class="weather-tile-label"><img src="/assets/weather-humidity.svg" alt=""><span>Humidity</span></span>
+          <div class="weather-value"><strong data-weather="humidity">–</strong><small>%</small></div>
+          <div class="weather-meter"><i data-weather="humidity-bar"></i></div>
+          <small>Dew point <span data-weather="dew">–</span>°C</small>
+        </article>
+        <article class="weather-tile wind-tile">
+          <span class="weather-tile-label"><img src="/assets/weather-wind.svg" alt=""><span>Wind</span></span>
+          <div class="weather-value"><strong data-weather="wind">–</strong><small>km/h</small></div>
+          <small><span data-weather="wind-direction">–</span> · gusts <span data-weather="gusts">–</span> km/h</small>
+        </article>
+        <article class="weather-tile rain-tile">
+          <span class="weather-tile-label"><img src="/assets/weather-rain.svg" alt=""><span>Rain</span></span>
+          <div class="weather-value"><strong data-weather="rain">–</strong><small>mm</small></div>
+          <small data-weather="rain-chance">–</small>
+        </article>
+      </div>
     </div>
   </section>
 `;
