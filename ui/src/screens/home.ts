@@ -542,7 +542,7 @@ export function createHome(context: Context, state: AppState, controller: Contro
     dayNav.paint();
     chartCard.classList.toggle("historical", !isToday);
     const title = pane ? pane.title : "Power";
-    chartTitle.textContent = `${title} · ${displayDate(state.selectedDate)}`;
+    chartTitle.textContent = isToday ? title + " today" : title;
   };
 
   const paintNote = () => {
