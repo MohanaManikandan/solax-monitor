@@ -42,6 +42,6 @@ export function defaultWindow(input: WindowInput): { min: number; max: number } 
   const min = isToday && sunriseStart != null
     ? Math.min(first, sunriseStart)
     : isToday && sunriseAt != null ? Math.min(first, sunriseAt) : first;
-  const end = isToday ? fullDay ? projectionEnd ?? latest : Math.max(latest, projectionEnd ?? latest, nowSeconds) : latest;
+  const end = isToday ? fullDay ? projectionEnd ?? latest : Math.max(latest, projectionEnd ?? latest, nowSeconds) : lastProducing ?? latest;
   return { min, max: Math.max(end, min + 60) };
 }
