@@ -1,5 +1,11 @@
 const MISSING = "–";
 
+/** A calendar date shown using the browser's locale, like the native date picker. */
+export function displayDate(date: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
+  return new Intl.DateTimeFormat(undefined, { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(`${date}T12:00:00`));
+}
+
 export function formatNumber(value: number | string | null | undefined, decimals: number, locale?: string): string {
   if (value === null || value === undefined) return MISSING;
   if (typeof value === "string") return value;

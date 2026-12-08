@@ -8,6 +8,10 @@ export interface WindowInput {
   projectionEnd: number | null;
   /** Today's sunrise, included even when the first producing reading is later. */
   sunriseAt?: number | null;
+  /** Start of the weather envelope, used when a weather series is shown. */
+  sunriseStart?: number | null;
+  /** Keep a selected full-day view bounded by sunrise and sunset. */
+  fullDay?: boolean;
 }
 
 /**
@@ -18,9 +22,11 @@ export interface WindowInput {
  * to the whole day.
  */
 export function defaultWindow(input: WindowInput): { min: number; max: number } {
-  const { timestamps, producing, isToday, dayStart, nowSeconds, projectionEnd, sunriseAt } = input;
+  const { timestamps, producing, isToday, dayStart, nowSeconds, projectionEnd, sunriseAt, sunriseStart, fullDay } = input;
   if (!timestamps.length) {
-    return { min: dayStart, max: isToday ? Math.max(nowSeconds, dayStart + 60) : dayStart + 86_399 };
+    const min = isToday && sunriseStart != null ? sunriseStart : dayStart;
+    const end = isToday ? fullDay ? projectionEnd ?? nowSeconds : Math.max(nowSeconds, projectionEnd ?? nowSeconds) : dayStart + 86_399;
+    return { min, max: Math.max(end, min + 60) };
   }
   let firstProducing: number | null = null;
   let lastProducing: number | null = null;
@@ -32,7 +38,9 @@ export function defaultWindow(input: WindowInput): { min: number; max: number } 
   });
   const latest = timestamps[timestamps.length - 1];
   const first = firstProducing ?? timestamps[0];
-  const min = isToday && sunriseAt != null ? Math.min(first, sunriseAt) : first;
-  const end = isToday ? Math.max(latest, projectionEnd ?? latest, nowSeconds) : (lastProducing ?? latest);
+  const min = isToday && sunriseStart != null
+    ? Math.min(first, sunriseStart)
+    : isToday && sunriseAt != null ? Math.min(first, sunriseAt) : first;
+  const end = isToday ? fullDay ? projectionEnd ?? latest : Math.max(latest, projectionEnd ?? latest, nowSeconds) : (lastProducing ?? latest);
   return { min, max: Math.max(end, min + 60) };
 }

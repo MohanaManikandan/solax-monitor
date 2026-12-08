@@ -1,4 +1,5 @@
 import type { DaySummary, Metric, Projection } from "../api/bindings";
+import type { WeatherHour } from "../api/bindings/WeatherHour";
 import type { Context } from "../app/context";
 import type { Controller } from "../app/controller";
 import type { AppState } from "../app/state";
@@ -8,7 +9,7 @@ import { createLegend } from "../charts/legend";
 import { buildPanes, seriesShown, type Pane } from "../charts/panes";
 import { chartHeights } from "../charts/sizing";
 import { pixelRatio } from "../charts/theme";
-import { formatNumber, timeOfDay } from "../format";
+import { displayDate, formatNumber, timeOfDay } from "../format";
 import { pathKey, projectionPath } from "../projection-path";
 import { projectionLine } from "../projection-text";
 import { createCards } from "./cards";
@@ -53,13 +54,38 @@ function weatherLabel(code: number): string {
   return "Cloudy";
 }
 
-function weatherGlyph(code: number | null): string {
-  if (code === null) return "·";
-  if (code === 0) return "☀";
-  if ([1, 2].includes(code)) return "◐";
-  if (code >= 51 && code <= 82) return "☂";
-  if (code >= 95) return "ϟ";
-  return "☁";
+function compassDirection(degrees: number): string {
+  return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((degrees % 360) + 360) % 360 / 45) % 8];
+}
+
+function weatherIllustration(code: number | null, isDay: boolean | null, size: number): string {
+  const label = code === null ? "Weather" : weatherLabel(code);
+  const isClear = code === 0 || code === 1;
+  const isPartly = code === 2;
+  const isFog = code === 45 || code === 48;
+  const isDrizzle = code !== null && code >= 51 && code <= 57;
+  const isRain = code !== null && ((code >= 61 && code <= 67) || (code >= 80 && code <= 82));
+  const isSnow = code !== null && ((code >= 71 && code <= 77) || code === 85 || code === 86);
+  const isStorm = code !== null && code >= 95;
+  const night = isDay === false;
+  const sun = `<g stroke="#ffc34f" stroke-width="3" stroke-linecap="round"><path d="M42 5v7M42 44v7M13 27h7M64 27h7M21 6l5 6M58 43l5 6M63 6l-5 6M26 43l-5 6"/></g><circle cx="42" cy="27" r="13" fill="#ffc34f"/>`;
+  const moon = `<path d="M51 8c-12 2-20 12-20 24 0 13 10 23 23 23 8 0 15-4 19-10-3 2-7 3-11 3-12 0-21-10-21-22 0-8 4-14 10-18z" fill="#f4e7b2"/><circle cx="65" cy="13" r="1.7" fill="#d8e2f0"/><circle cx="21" cy="20" r="1.4" fill="#d8e2f0"/>`;
+  const cloud = `<path d="M21 58c-8 0-13-5-13-12 0-6 5-11 11-12 2-10 10-16 20-16 11 0 20 8 21 19 8 0 14 5 14 12 0 6-5 10-12 10z" fill="#9ba9bc"/>`;
+  const rain = isDrizzle
+    ? `<g stroke="#7fc9ff" stroke-width="2.5" stroke-linecap="round"><path d="m27 64-3 6m18-6-3 6m18-6-3 6"/></g>`
+    : `<g stroke="#58aefa" stroke-width="3" stroke-linecap="round"><path d="m25 64-4 9m17-9-4 9m17-9-4 9m17-9-4 9"/></g>`;
+  const snow = `<g stroke="#e6f2ff" stroke-width="1.8" stroke-linecap="round"><path d="M23 68v8m-4-4h8m-7-3 6 6m0-6-6 6M43 68v8m-4-4h8m-7-3 6 6m0-6-6 6M63 68v8m-4-4h8m-7-3 6 6m0-6-6 6"/></g>`;
+  const lightning = `<path d="m49 59-12 17h9l-3 12 17-21h-10l5-8z" transform="translate(0 -5)" fill="#ffc34f" stroke="#ffb52e" stroke-width="1"/>`;
+  const sunOrMoon = night ? moon : sun;
+  let scene = "";
+  if (isClear) scene = sunOrMoon;
+  else if (isPartly) scene = `${sunOrMoon}${cloud}`;
+  else scene = cloud;
+  if (isFog) scene += `<g stroke="#7e8da2" stroke-width="3" stroke-linecap="round"><path d="M15 67h52M21 75h42"/></g>`;
+  if (isDrizzle || isRain) scene += rain;
+  if (isSnow) scene += snow;
+  if (isStorm) scene += `<g>${rain}${lightning}</g>`;
+  return `<svg class="weather-illustration" width="${size}" height="${size}" viewBox="0 0 84 84" role="img" aria-label="${label}">${scene}</svg>`;
 }
 
 /** Which chart sits under the power chart, remembered per device. */
@@ -89,17 +115,6 @@ function boxHeight(element: Element | null): number {
 }
 
 const MARKUP = `
-  <section class="card weather-card" aria-label="Current weather">
-    <div class="weather-tiles">
-      <div class="weather-tile weather-current"><span class="weather-label">Now</span><strong data-weather="temperature">–</strong><small data-weather="condition">Forecast loading</small></div>
-      <div class="weather-tile"><span class="weather-label">Feels like</span><strong data-weather="apparent">–</strong></div>
-      <div class="weather-tile"><span class="weather-label">Irradiance</span><strong data-weather="irradiance">–</strong></div>
-      <div class="weather-tile"><span class="weather-label">Cloud cover</span><strong data-weather="cloud">–</strong></div>
-      <div class="weather-tile"><span class="weather-label">UV index</span><strong data-weather="uv">–</strong></div>
-      <div class="weather-tile"><span class="weather-label">Humidity</span><strong data-weather="humidity">–</strong></div>
-      <div class="weather-tile"><span class="weather-label">Wind</span><strong data-weather="wind">–</strong></div>
-    </div>
-  </section>
   <section class="card hero loading">
     <div class="hero-caption">
       <span>Producing now</span>
@@ -125,7 +140,6 @@ const MARKUP = `
     <div id="chart"></div>
     <div class="weather-strip">
       <div class="weather-timeline" aria-label="Hourly weather in the chart window"></div>
-      <small class="weather-credit">Weather data by Open-Meteo</small>
     </div>
     <div class="chart-key" hidden>
       <span class="key at-limit">At the inverter's limit</span>
@@ -137,6 +151,54 @@ const MARKUP = `
     </div>
     <div id="companion-chart"></div>
     <p class="muted chart-note">Loading today's readings.</p>
+  </section>
+  <section class="card weather-card" aria-label="Current weather">
+    <div class="weather-tiles">
+      <div class="weather-now">
+        <div class="weather-now-icon" data-weather="icon"></div>
+        <div class="weather-now-copy">
+          <span class="weather-label">Weather now</span>
+          <div class="weather-now-temperature"><strong data-weather="temperature">–</strong><span>°C</span></div>
+          <div class="weather-condition" data-weather="condition">Forecast loading</div>
+          <small>Feels like <span data-weather="apparent">–</span>°C</small>
+          <small class="weather-update">Updated <span data-weather="updated">–</span></small>
+        </div>
+      </div>
+      <article class="weather-tile">
+        <span class="weather-label">Irradiance</span>
+        <div class="weather-value"><strong data-weather="irradiance">–</strong><small>W/m²</small></div>
+        <div class="weather-meter"><i data-weather="irradiance-bar"></i></div>
+        <small data-weather="irradiance-detail">Direct – · Diffuse –</small>
+      </article>
+      <article class="weather-tile">
+        <span class="weather-label">Cloud cover</span>
+        <div class="weather-value"><strong data-weather="cloud">–</strong><small>%</small></div>
+        <div class="weather-meter"><i data-weather="cloud-bar"></i></div>
+        <small data-weather="cloud-detail">Low – · Mid – · High –</small>
+      </article>
+      <article class="weather-tile">
+        <span class="weather-label">UV index</span>
+        <div class="weather-value"><strong data-weather="uv">–</strong></div>
+        <div class="weather-meter uv-meter"><i data-weather="uv-marker"></i></div>
+        <small data-weather="uv-level">–</small>
+      </article>
+      <article class="weather-tile">
+        <span class="weather-label">Humidity</span>
+        <div class="weather-value"><strong data-weather="humidity">–</strong><small>%</small></div>
+        <div class="weather-meter"><i data-weather="humidity-bar"></i></div>
+        <small>Dew point <span data-weather="dew">–</span>°C</small>
+      </article>
+      <article class="weather-tile">
+        <span class="weather-label">Wind</span>
+        <div class="weather-value"><strong data-weather="wind">–</strong><small>km/h</small></div>
+        <small><span data-weather="wind-direction">–</span> · gusts <span data-weather="gusts">–</span> km/h</small>
+      </article>
+      <article class="weather-tile">
+        <span class="weather-label">Rain</span>
+        <div class="weather-value"><strong data-weather="rain">–</strong><small>mm</small></div>
+        <small data-weather="rain-chance">–</small>
+      </article>
+    </div>
   </section>
 `;
 
@@ -161,6 +223,27 @@ export function createHome(context: Context, state: AppState, controller: Contro
   const hero = context.hero;
   const panes = buildPanes(context.registry.metrics, hero.key);
   const pane = panes.main;
+  if (pane) {
+    const irradiance = {
+      key: "weather_irradiance",
+      label: "Irradiance",
+      unit: "W/m²",
+      section: "solar",
+      slots: { one: { index: 0, signed: false } },
+      scale: 1,
+      decimals: 0,
+      chart: { name: pane.name, hidden: true },
+      peak: null,
+      feature: null,
+      summary: null,
+      note: null,
+    } as unknown as Metric;
+    const position = pane.metrics.findIndex((metric) => metric.summary !== null);
+    const insertAt = position < 0 ? pane.metrics.length : position;
+    pane.metrics.splice(insertAt, 0, irradiance);
+    pane.colours.splice(insertAt, 0, "#a993ff");
+    if (!pane.units.includes(irradiance.unit)) pane.units.push(irradiance.unit);
+  }
   const featured = context.registry.metrics.filter((metric) => metric.feature);
   const heroCard = find(".hero");
   const heroValue = find("#hero-value");
@@ -206,18 +289,50 @@ export function createHome(context: Context, state: AppState, controller: Contro
     if (!weather) return;
     const nowSeconds = Date.now() / 1000;
     const current = [...weather.hours].reverse().find((hour) => hour.valid_at <= nowSeconds) ?? weather.hours[0];
+    if (!current) return;
     const set = (key: string, value: string) => {
       const target = weatherCard.querySelector<HTMLElement>(`[data-weather="${key}"]`);
       if (target) target.textContent = value;
     };
-    set("temperature", current?.temperature_c == null ? "–" : `${Math.round(current.temperature_c)}°`);
-    set("condition", current?.weather_code == null ? "No forecast" : weatherLabel(current.weather_code));
-    set("apparent", current?.apparent_temperature_c == null ? "–" : `${Math.round(current.apparent_temperature_c)}°`);
-    set("irradiance", current?.shortwave_radiation_w_m2 == null ? "–" : `${Math.round(current.shortwave_radiation_w_m2)} W/m²`);
-    set("cloud", current?.cloud_cover_pct == null ? "–" : `${Math.round(current.cloud_cover_pct)}%`);
-    set("uv", current?.uv_index == null ? "–" : current.uv_index.toFixed(1));
-    set("humidity", current?.relative_humidity_pct == null ? "–" : `${Math.round(current.relative_humidity_pct)}%`);
-    set("wind", current?.wind_speed_kmh == null ? "–" : `${Math.round(current.wind_speed_kmh)} km/h`);
+    const number = (value: number | null, digits = 0) => value === null ? "–" : value.toFixed(digits);
+    const bar = (key: string, percentage: number) => {
+      const fill = weatherCard.querySelector<HTMLElement>(`[data-weather="${key}"]`);
+      if (fill) fill.style.width = `${Math.max(0, Math.min(100, percentage))}%`;
+    };
+    const icon = weatherCard.querySelector<HTMLElement>('[data-weather="icon"]');
+    if (icon) icon.innerHTML = weatherIllustration(current.weather_code, current.is_day, 84);
+    set("temperature", number(current.temperature_c));
+    set("condition", current.weather_code === null ? "No forecast" : weatherLabel(current.weather_code));
+    set("apparent", number(current.apparent_temperature_c));
+    set("updated", timeOfDay(current.fetched_at, context.timezone));
+
+    const radiation = current.shortwave_radiation_w_m2;
+    set("irradiance", number(radiation));
+    set("irradiance-detail", `Direct ${number(current.direct_radiation_w_m2)} · Diffuse ${number(current.diffuse_radiation_w_m2)}`);
+    bar("irradiance-bar", radiation === null ? 0 : radiation / 10);
+
+    set("cloud", number(current.cloud_cover_pct));
+    set("cloud-detail", `Low ${number(current.cloud_cover_low_pct)}% · Mid ${number(current.cloud_cover_mid_pct)}% · High ${number(current.cloud_cover_high_pct)}%`);
+    bar("cloud-bar", current.cloud_cover_pct ?? 0);
+
+    const uv = current.uv_index;
+    set("uv", number(uv, 0));
+    set("uv-level", uv === null ? "–" : uv <= 2 ? "Low" : uv <= 5 ? "Moderate" : uv <= 7 ? "High" : uv <= 10 ? "Very high" : "Extreme");
+    const uvMarker = weatherCard.querySelector<HTMLElement>('[data-weather="uv-marker"]');
+    if (uvMarker) uvMarker.style.left = `${Math.max(0, Math.min(100, (uv ?? 0) / 11 * 100))}%`;
+
+    set("humidity", number(current.relative_humidity_pct));
+    bar("humidity-bar", current.relative_humidity_pct ?? 0);
+    set("dew", number(current.dew_point_c));
+
+    set("wind", number(current.wind_speed_kmh));
+    set("wind-direction", current.wind_direction_deg === null ? "–" : compassDirection(current.wind_direction_deg));
+    set("gusts", number(current.wind_gusts_kmh));
+
+    set("rain", number(current.precipitation_mm, 1));
+    const nextThreeHours = weather.hours.filter((hour) => hour.valid_at >= current.valid_at && hour.valid_at < current.valid_at + 3 * 3600);
+    const probability = nextThreeHours.flatMap((hour) => hour.precipitation_probability_pct === null ? [] : [hour.precipitation_probability_pct]);
+    set("rain-chance", probability.length ? `${Math.max(...probability)}% chance in next 3 h` : "No chance data");
     const plot = (mainElement as HTMLElement & { solaxPlot?: { valToPos(value: number, scale: string, canvasPixels?: boolean): number; bbox: { left: number }; scales?: { x?: { min?: number; max?: number } } } }).solaxPlot;
     const axis = plot?.scales?.x;
     const min = axis?.min ?? (state.day?.timestamps[0] ?? weather.hours[0]?.valid_at ?? -Infinity);
@@ -230,8 +345,8 @@ export function createHome(context: Context, state: AppState, controller: Contro
       item.style.left = plot
         ? `${plot.bbox.left / pixelRatio() + plot.valToPos(hour.valid_at, "x")}px`
         : `${((hour.valid_at - min) / Math.max(1, max - min)) * 100}%`;
-      item.querySelector(".weather-hour-icon")!.textContent = weatherGlyph(hour.weather_code);
-      item.querySelector(".weather-hour-temp")!.textContent = hour.temperature_c == null ? "–" : `${Math.round(hour.temperature_c)}°`;
+      item.querySelector<HTMLElement>(".weather-hour-icon")!.innerHTML = weatherIllustration(hour.weather_code, hour.is_day, 30);
+      item.querySelector(".weather-hour-temp")!.textContent = hour.temperature_c == null ? "– °C" : `${Math.round(hour.temperature_c)}°C`;
       item.title = weatherLabel(hour.weather_code ?? -1);
       return item;
     }));
@@ -248,6 +363,7 @@ export function createHome(context: Context, state: AppState, controller: Contro
     limitWatts: context.limitWatts,
     timezone: context.timezone,
     solarTimes: () => ({ sunriseAt: state.now?.sunrise_at ?? null, sunsetAt: state.now?.sunset_at ?? null }),
+    weatherHours: (): WeatherHour[] => state.weather?.date === state.selectedDate ? state.weather.hours : [],
     fineZoom: matchMedia("(pointer: fine)").matches,
     isToday: (date: string) => date === state.today.today,
     shown,
@@ -387,6 +503,8 @@ export function createHome(context: Context, state: AppState, controller: Contro
         window.innerHeight -
         cardTop -
         (parseFloat(pageStyle?.rowGap ?? "") || 16) -
+        gap -
+        boxHeight(weatherCard) -
         boxHeight(document.querySelector(".footer")) -
         (parseFloat(pageStyle?.paddingBottom ?? "") || 0),
       chrome,
@@ -445,7 +563,7 @@ export function createHome(context: Context, state: AppState, controller: Contro
     dayNav.paint();
     chartCard.classList.toggle("historical", !isToday);
     const title = pane ? pane.title : "Power";
-    chartTitle.textContent = isToday ? title + " today" : title;
+    chartTitle.textContent = `${title} · ${displayDate(state.selectedDate)}`;
   };
 
   const paintNote = () => {
@@ -456,7 +574,7 @@ export function createHome(context: Context, state: AppState, controller: Contro
     }
     if (!day || day.date !== state.selectedDate) return;
     if (!day.count) {
-      chartNote.textContent = "Nothing recorded on " + day.date + ".";
+      chartNote.textContent = "Nothing recorded on " + displayDate(day.date) + ".";
     } else if (day.date === state.today.today) {
       const count = state.now?.today.date === day.date ? state.now.today.samples : day.count;
       chartNote.textContent = count.toLocaleString() + " readings since midnight";
@@ -493,7 +611,7 @@ export function createHome(context: Context, state: AppState, controller: Contro
         : null;
     // A past day keys to no path at all, so it is never redrawn by readings
     // that belong to today.
-    const next = [day, day.latest(), pathKey(projection)];
+    const next = [day, day.latest(), pathKey(projection), isMain ? state.weather : null];
     if (next.every((part, index) => part === slot.drawn[index])) return built;
     const newDay = slot.drawn[0] !== day;
     slot.drawn = next;

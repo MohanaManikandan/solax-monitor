@@ -31,7 +31,7 @@ export function colour(hex: string, alpha: number): string {
 // curve they are labelling.
 export function axisTextSize(widthCssPixels: number): number {
   const width = widthCssPixels || 640;
-  return Math.round(Math.min(15, Math.max(11, width / 90)));
+  return Math.round(Math.min(13, Math.max(9, width / 100)));
 }
 
 export function axisFont(size: number): string {

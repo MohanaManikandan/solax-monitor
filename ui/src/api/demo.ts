@@ -650,7 +650,8 @@ export class DemoTransport implements Transport {
         weather_code: hour % 7 === 0 ? 2 : 1, is_day: hour >= 6 && hour < 18,
         shortwave_radiation_w_m2: Math.round(900 * daylight), direct_radiation_w_m2: Math.round(650 * daylight),
         diffuse_radiation_w_m2: Math.round(250 * daylight), uv_index: round(9 * daylight),
-        cloud_cover_pct: 18, relative_humidity_pct: 48, dew_point_c: 17,
+        cloud_cover_pct: 18, cloud_cover_low_pct: 12, cloud_cover_mid_pct: 18, cloud_cover_high_pct: 8,
+        relative_humidity_pct: 48, dew_point_c: 17,
         wind_speed_kmh: 9, wind_direction_deg: 120, wind_gusts_kmh: 16,
         precipitation_mm: 0, precipitation_probability_pct: 5,
       };
