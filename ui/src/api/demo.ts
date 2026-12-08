@@ -82,6 +82,11 @@ function dateStart(date: string): number {
   return Math.floor(new Date(year, month - 1, day).getTime() / 1000);
 }
 
+function localTime(date: string, hour: number): number {
+  const [year, month, day] = date.split("-").map(Number);
+  return Math.floor(new Date(year, month - 1, day, hour).getTime() / 1000);
+}
+
 function todayDate(): string {
   return localDate(Date.now() / 1000, timezone);
 }
@@ -331,9 +336,9 @@ function valuesFor(date: string, powerResult: PowerResult, yieldKwh: number): Re
 }
 
 function visibleLength(profile: DayProfile, date: string): number {
-  if (date !== todayDate()) return profile.samples.length;
-  const now = Math.floor(Date.now() / 1000);
-  const count = Math.floor((now - profile.from) / SLOT_SECONDS) + 1;
+  const sunset = localTime(date, 18);
+  const lastVisible = Math.min(date === todayDate() ? Math.floor(Date.now() / 1000) : sunset, sunset);
+  const count = Math.floor((lastVisible - profile.from) / SLOT_SECONDS) + 1;
   return Math.max(1, Math.min(profile.samples.length, count));
 }
 
@@ -584,8 +589,8 @@ export class DemoTransport implements Transport {
       reading: latestReading,
       peaks,
       today,
-      sunrise_at: dateStart(date) + 6 * 3600,
-      sunset_at: dateStart(date) + 18 * 3600,
+      sunrise_at: localTime(date, 6),
+      sunset_at: localTime(date, 18),
       stretches: stretchesOf(samples),
       poller: { sleeping: false, resumes_at: null, window: { from: "06:00", until: "18:00" } },
       projection,
@@ -640,12 +645,11 @@ export class DemoTransport implements Transport {
   }
 
   weather(date: string): Promise<Weather> {
-    const from = dateStart(date);
     const hours = Array.from({ length: 15 }, (_, index) => {
       const hour = index + 5;
       const daylight = Math.max(0, Math.sin(((hour - 6) / 12) * Math.PI));
       return {
-        valid_at: from + hour * 3600, fetched_at: Math.floor(Date.now() / 1000),
+        valid_at: localTime(date, hour), fetched_at: Math.floor(Date.now() / 1000),
         temperature_c: round(23 + 8 * daylight), apparent_temperature_c: round(24 + 9 * daylight),
         weather_code: hour % 7 === 0 ? 2 : 1, is_day: hour >= 6 && hour < 18,
         shortwave_radiation_w_m2: Math.round(900 * daylight), direct_radiation_w_m2: Math.round(650 * daylight),
@@ -656,7 +660,7 @@ export class DemoTransport implements Transport {
         precipitation_mm: 0, precipitation_probability_pct: 5,
       };
     });
-    return Promise.resolve({ date, sunrise_at: from + 6 * 3600, sunset_at: from + 18 * 3600, hours });
+    return Promise.resolve({ date, sunrise_at: localTime(date, 6), sunset_at: localTime(date, 18), hours });
   }
 
   days(from: string, to: string): Promise<DaySummary[]> {
