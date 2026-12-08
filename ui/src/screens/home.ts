@@ -172,6 +172,7 @@ export function createHome(context: Context, state: AppState, controller: Contro
     ratingWatts: context.ratingWatts,
     limitWatts: context.limitWatts,
     timezone: context.timezone,
+    solarTimes: () => ({ sunriseAt: state.now?.sunrise_at ?? null, sunsetAt: state.now?.sunset_at ?? null }),
     fineZoom: matchMedia("(pointer: fine)").matches,
     isToday: (date: string) => date === state.today.today,
     shown,

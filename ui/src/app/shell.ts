@@ -58,6 +58,15 @@ function byId<Element extends HTMLElement>(id: string): Element {
 export function startShell(context: Context, state: AppState): void {
   const status = byId("status");
   const statusText = byId("status-text");
+  const solarTimes = byId("solar-times");
+  const sunriseTime = byId<HTMLTimeElement>("sunrise-time");
+  const sunsetTime = byId<HTMLTimeElement>("sunset-time");
+  const sunriseTooltipTime = byId<HTMLElement>("sunrise-tooltip-time");
+  const sunsetTooltipTime = byId<HTMLElement>("sunset-tooltip-time");
+  const sunriseRelative = byId<HTMLElement>("sunrise-relative");
+  const sunsetRelative = byId<HTMLElement>("sunset-relative");
+  const sunriseDayLength = byId<HTMLElement>("sunrise-day-length");
+  const sunsetDayLength = byId<HTMLElement>("sunset-day-length");
   const faultPill = byId("fault-pill");
   const faultPillText = byId("fault-pill-text");
   const faultPillCodes = byId("fault-pill-codes");
@@ -85,6 +94,7 @@ export function startShell(context: Context, state: AppState): void {
     for (const kind of ["live", "stale", "asleep", "error"]) status.classList.toggle(kind, kind === current.kind);
     statusText.textContent = isDemo && current.kind === "live" ? "Demo" : current.text;
     document.body.classList.toggle("stale", current.stale);
+    paintSolarTimes();
   };
 
   // The inverter's own verdict on itself. A fault outranks everything else on
@@ -128,6 +138,33 @@ export function startShell(context: Context, state: AppState): void {
     footerNote.textContent = isDemo
       ? "Synthetic history back to " + since + " (" + now.stored.toLocaleString() + " simulated readings)"
       : "History back to " + since + " (" + now.stored.toLocaleString() + " readings so far, " + formatBytes(now.storage_bytes) + " on disk)";
+  };
+
+  const paintSolarTimes = () => {
+    const now = state.now;
+    if (!now || now.sunrise_at == null || now.sunset_at == null) {
+      solarTimes.hidden = true;
+      return;
+    }
+    solarTimes.hidden = false;
+    sunriseTime.dateTime = new Date(now.sunrise_at * 1000).toISOString();
+    sunsetTime.dateTime = new Date(now.sunset_at * 1000).toISOString();
+    const sunrise = timeOfDay(now.sunrise_at, context.timezone);
+    const sunset = timeOfDay(now.sunset_at, context.timezone);
+    const atNow = Date.now() / 1000;
+    const relative = (event: number) => {
+      const difference = Math.abs(event - atNow);
+      return event <= atNow ? `Passed ${formatDuration(difference)} ago` : `In ${formatDuration(difference)}`;
+    };
+    const daylight = "Day length " + formatDuration(now.sunset_at - now.sunrise_at);
+    sunriseTime.textContent = sunrise;
+    sunsetTime.textContent = sunset;
+    sunriseTooltipTime.textContent = sunrise;
+    sunsetTooltipTime.textContent = sunset;
+    sunriseRelative.textContent = relative(now.sunrise_at);
+    sunsetRelative.textContent = relative(now.sunset_at);
+    sunriseDayLength.textContent = daylight;
+    sunsetDayLength.textContent = daylight;
   };
 
   const paintExport = () => {

@@ -17,6 +17,8 @@ reading: Reading | null,
  * Today's highest value of each metric with a peak.
  */
 peaks: { [key in string]?: number | null }, today: DaySummary, 
+/** Today's sunrise and sunset as epoch seconds in the configured timezone. */
+sunrise_at: number | null, sunset_at: number | null,
 /**
  * Today's stretches to mark on the power chart so far.
  */

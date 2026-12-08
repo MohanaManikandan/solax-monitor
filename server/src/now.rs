@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use chrono::DateTime;
+use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone};
 use chrono_tz::Tz;
 use solax_api::{
     Device, Fault, FaultCode, Health, MetricValue, Now, PollWindow, PollerState, Reading, Severity,
@@ -115,6 +115,7 @@ pub async fn build_now_at(state: &AppState, now: DateTime<Tz>) -> Result<Now> {
     // The day's figures and the stretches they add up come from one pass.
     let (today_raw, stretches) = state.store.day_raw(today).await?;
     let today_summary = analytics::day_summary(registry, today, &today_raw);
+    let solar_window = crate::weather::window_for(&state.solar_windows, today);
     let curve = state.curves.curve(&state.store, timezone, today).await?;
     // The yield so far is as of today's latest reading, so the share of the
     // day is measured at that moment too. When readings stop, the projection
@@ -135,6 +136,8 @@ pub async fn build_now_at(state: &AppState, now: DateTime<Tz>) -> Result<Now> {
         reading,
         peaks,
         today: today_summary,
+        sunrise_at: local_moment(timezone, today, solar_window.from),
+        sunset_at: local_moment(timezone, today, solar_window.until),
         stretches,
         poller: poller_state_at(state, now),
         projection,
@@ -142,4 +145,19 @@ pub async fn build_now_at(state: &AppState, now: DateTime<Tz>) -> Result<Now> {
         earliest: summary.earliest,
         storage_bytes: state.store.storage_bytes() as i64,
     })
+}
+
+fn local_moment(timezone: Tz, date: NaiveDate, time: NaiveTime) -> Option<i64> {
+    let local = date.and_time(time);
+    timezone
+        .from_local_datetime(&local)
+        .earliest()
+        .or_else(|| {
+            (1..=180).find_map(|minutes| {
+                timezone
+                    .from_local_datetime(&(local + Duration::minutes(minutes)))
+                    .earliest()
+            })
+        })
+        .map(|moment| moment.timestamp())
 }

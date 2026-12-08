@@ -584,6 +584,8 @@ export class DemoTransport implements Transport {
       reading: latestReading,
       peaks,
       today,
+      sunrise_at: dateStart(date) + 6 * 3600,
+      sunset_at: dateStart(date) + 18 * 3600,
       stretches: stretchesOf(samples),
       poller: { sleeping: false, resumes_at: null, window: { from: "06:00", until: "18:00" } },
       projection,

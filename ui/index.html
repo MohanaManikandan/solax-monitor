@@ -18,6 +18,28 @@
       <div class="pill fault-pill" id="fault-pill" role="status" hidden>
         <span class="dot"></span><span id="fault-pill-text">Fault</span><span id="fault-pill-codes"></span>
       </div>
+      <div class="solar-times" id="solar-times" hidden aria-label="Today's sunrise and sunset">
+        <span class="solar-event sunrise-event" tabindex="0" aria-describedby="sunrise-tooltip">
+          <img src="/assets/sunrise.svg" alt="" aria-hidden="true"><time id="sunrise-time"></time>
+          <span class="solar-tooltip" id="sunrise-tooltip" role="tooltip">
+            <span class="solar-tooltip-title"><img src="/assets/sunrise.svg" alt="" aria-hidden="true">Sunrise</span>
+            <strong id="sunrise-tooltip-time"></strong>
+            <span class="solar-tooltip-rule"></span>
+            <span id="sunrise-relative"></span>
+            <span id="sunrise-day-length"></span>
+          </span>
+        </span>
+        <span class="solar-event sunset-event" tabindex="0" aria-describedby="sunset-tooltip">
+          <img src="/assets/sunset.svg" alt="" aria-hidden="true"><time id="sunset-time"></time>
+          <span class="solar-tooltip" id="sunset-tooltip" role="tooltip">
+            <span class="solar-tooltip-title"><img src="/assets/sunset.svg" alt="" aria-hidden="true">Sunset</span>
+            <strong id="sunset-tooltip-time"></strong>
+            <span class="solar-tooltip-rule"></span>
+            <span id="sunset-relative"></span>
+            <span id="sunset-day-length"></span>
+          </span>
+        </span>
+      </div>
       <div class="pill" id="status"><span class="dot"></span><span id="status-text">Connecting</span></div>
     </div>
   </header>

@@ -6,7 +6,7 @@ import type { ProjectionPath } from "../projection-path";
 import { alignWithProjection } from "./align";
 import { ChartGroup, type GroupMember } from "./group";
 import { seriesName, type Pane } from "./panes";
-import { ceilingPlugin, peakBandHeight, peakPlugin } from "./plugins";
+import { ceilingPlugin, peakBandHeight, peakPlugin, solarTimesPlugin } from "./plugins";
 import { operatingRange } from "./range";
 import { rebuildNeeded } from "./redraw";
 import { stretchesPlugin } from "./stretches";
@@ -27,6 +27,7 @@ export interface DayChartOptions {
   /** The most the inverter delivers, drawn as its limit on the power chart. */
   limitWatts: number;
   timezone: string;
+  solarTimes(): { sunriseAt: number | null; sunsetAt: number | null };
   /** A mouse can drag to zoom; on a touch screen the same drag scrolls. */
   fineZoom: boolean;
   isToday(date: string): boolean;
@@ -174,6 +175,7 @@ export class DayChart implements GroupMember {
         nowSeconds: Date.now() / 1000,
         // Shared, so every chart in the group opens on the same window.
         projectionEnd: this.group.projectionEnd,
+        sunriseAt: this.options.solarTimes().sunriseAt,
       }),
     );
   }
@@ -282,6 +284,14 @@ export class DayChart implements GroupMember {
     const plugins: uPlot.Plugin[] = [
       peakPlugin(pane, { textSize, timezone: options.timezone, producing, peaksWhileProducing: options.peaksWhileProducing }),
     ];
+    if (options.isMain) {
+      plugins.push(solarTimesPlugin(() => ({
+        ...options.solarTimes(),
+        today: this.options.isToday(this.data?.date ?? ""),
+        nowSeconds: Date.now() / 1000,
+        zoomed: this.group.zoomed,
+      })));
+    }
     const hero = pane.metrics.find((metric) => metric.key === options.heroKey);
     if (options.isMain && hero && hero.unit === "W") {
       plugins.unshift(ceilingPlugin(options.limitWatts, pane.scaleOf(hero), textSize));

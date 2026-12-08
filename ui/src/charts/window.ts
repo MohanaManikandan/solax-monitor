@@ -6,6 +6,8 @@ export interface WindowInput {
   nowSeconds: number;
   /** Where today's projected path ends, when there is one. */
   projectionEnd: number | null;
+  /** Today's sunrise, included even when the first producing reading is later. */
+  sunriseAt?: number | null;
 }
 
 /**
@@ -16,7 +18,7 @@ export interface WindowInput {
  * to the whole day.
  */
 export function defaultWindow(input: WindowInput): { min: number; max: number } {
-  const { timestamps, producing, isToday, dayStart, nowSeconds, projectionEnd } = input;
+  const { timestamps, producing, isToday, dayStart, nowSeconds, projectionEnd, sunriseAt } = input;
   if (!timestamps.length) {
     return { min: dayStart, max: isToday ? Math.max(nowSeconds, dayStart + 60) : dayStart + 86_399 };
   }
@@ -29,7 +31,8 @@ export function defaultWindow(input: WindowInput): { min: number; max: number } 
     }
   });
   const latest = timestamps[timestamps.length - 1];
-  const min = firstProducing ?? timestamps[0];
-  const end = isToday ? Math.max(latest, projectionEnd ?? latest) : (lastProducing ?? latest);
+  const first = firstProducing ?? timestamps[0];
+  const min = isToday && sunriseAt != null ? Math.min(first, sunriseAt) : first;
+  const end = isToday ? Math.max(latest, projectionEnd ?? latest, nowSeconds) : (lastProducing ?? latest);
   return { min, max: Math.max(end, min + 60) };
 }

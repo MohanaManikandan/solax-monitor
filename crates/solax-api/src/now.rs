@@ -30,6 +30,13 @@ pub struct Now {
     /// Today's highest value of each metric with a peak.
     pub peaks: BTreeMap<String, Option<f64>>,
     pub today: DaySummary,
+    /// Today's sunrise and sunset as epoch seconds in the configured timezone.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub sunrise_at: Option<i64>,
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub sunset_at: Option<i64>,
     /// Today's stretches to mark on the power chart so far.
     #[serde(default)]
     pub stretches: Stretches,
@@ -140,6 +147,8 @@ mod tests {
             }),
             peaks: BTreeMap::new(),
             today: empty_day(),
+            sunrise_at: Some(1_790_079_000),
+            sunset_at: Some(1_790_122_200),
             stretches: Stretches { at_limit: vec![[1_790_081_000, 1_790_081_900]], derating: Vec::new() },
             poller: PollerState { sleeping: false, resumes_at: None, window: None },
             projection: Projection::NotEnoughHistory { days: 2 },

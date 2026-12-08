@@ -27,6 +27,8 @@ function nowFor(date: string): Now {
     reading: null,
     peaks: {},
     today: { date, samples: 0, yield_kwh: null, peak_power_w: null, peak_at: null, producing_from: null, producing_until: null, lifetime_kwh: null, fault_readings: 0, limit_seconds: null, derate_count: null, derate_seconds: null },
+    sunrise_at: null,
+    sunset_at: null,
     stretches: { at_limit: [], derating: [] },
     poller: { sleeping: true, resumes_at: null, window: null },
     projection: { state: "not_enough_history", days: 0 },

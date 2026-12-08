@@ -79,6 +79,89 @@ export function ceilingPlugin(limitWatts: number, scale: string, textSize: numbe
   };
 }
 
+export interface SolarMarkerState {
+  sunriseAt: number | null;
+  sunsetAt: number | null;
+  nowSeconds: number;
+  today: boolean;
+  zoomed: boolean;
+}
+
+function drawSolarIcon(context: CanvasRenderingContext2D, image: HTMLImageElement, x: number, y: number, ratio: number): void {
+  if (image.complete && image.naturalWidth > 0) context.drawImage(image, x, y, 16 * ratio, 16 * ratio);
+}
+
+/** Marks today's sunrise and sunset on the main plot. Future events stay
+ * hidden until the clock reaches them. At sunset the inverter may stop
+ * reporting, so the timer advances the x scale and draws the marker anyway. */
+export function solarTimesPlugin(stateOf: () => SolarMarkerState): uPlot.Plugin {
+  let plot: uPlot | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let scheduledAt: number | null = null;
+  const sunriseIcon = new Image();
+  const sunsetIcon = new Image();
+  sunriseIcon.src = "/assets/sunrise.svg";
+  sunsetIcon.src = "/assets/sunset.svg";
+  const redraw = () => plot?.redraw();
+  sunriseIcon.addEventListener("load", redraw);
+  sunsetIcon.addEventListener("load", redraw);
+  const scheduleNextMarker = () => {
+    const state = stateOf();
+    const next = state.today
+      ? [state.sunriseAt, state.sunsetAt].filter((time): time is number => time !== null && time > state.nowSeconds).sort((a, b) => a - b)[0] ?? null
+      : null;
+    if (next === scheduledAt) return;
+    if (timer !== null) clearTimeout(timer);
+    scheduledAt = next;
+    timer = next === null ? null : setTimeout(() => {
+      timer = null;
+      scheduledAt = null;
+      const current = stateOf();
+      if (plot && current.today && !current.zoomed) {
+        const { min, max } = plot.scales.x;
+        if (min != null && max != null) plot.setScale("x", { min, max: Math.max(max, next) });
+      }
+      plot?.redraw();
+    }, Math.max(0, (next - state.nowSeconds) * 1000 + 50));
+  };
+  return {
+    hooks: {
+      ready: (chart) => { plot = chart; scheduleNextMarker(); },
+      destroy: () => {
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+        scheduledAt = null;
+        plot = null;
+      },
+      draw: (chart) => {
+        const state = stateOf();
+        scheduleNextMarker();
+        if (!state.today) return;
+        const scale = chart.scales.x;
+        if (scale.min == null || scale.max == null) return;
+        const events = [
+          { at: state.sunriseAt, icon: sunriseIcon },
+          { at: state.sunsetAt, icon: sunsetIcon },
+        ].filter((event): event is { at: number; icon: HTMLImageElement } =>
+          event.at !== null && event.at <= state.nowSeconds && event.at >= scale.min! && event.at <= scale.max!,
+        );
+        if (!events.length) return;
+        const context = chart.ctx;
+        const ratio = pixelRatio();
+        const bottom = chart.bbox.top + chart.bbox.height;
+        context.save();
+        for (const event of events) {
+          const x = chart.valToPos(event.at, "x", true);
+          if (!Number.isFinite(x) || x < chart.bbox.left || x > chart.bbox.left + chart.bbox.width) continue;
+          const iconLeft = Math.max(chart.bbox.left, Math.min(x - 8 * ratio, chart.bbox.left + chart.bbox.width - 16 * ratio));
+          drawSolarIcon(context, event.icon, iconLeft, bottom - 18 * ratio, ratio);
+        }
+        context.restore();
+      },
+    },
+  };
+}
+
 export interface PeakOptions {
   textSize: number;
   timezone: string;
