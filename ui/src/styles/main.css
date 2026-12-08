@@ -415,6 +415,10 @@ body.stale .hero-extra .value { color: var(--faint); }
 .weather-hour-icon { width: 30px; height: 30px; }
 .weather-hour-temp { color: var(--text); font-size: 11px; line-height: 16px; white-space: nowrap; }
 
+@media (max-width: 899px), (max-height: 720px) {
+  .weather-strip { display: none; }
+}
+
 /* The key to the stretches marked on the power chart, each swatch the
    colour of its strip along the chart's foot. Padding, not margins: the
    chart's sizing counts this box even while it is hidden. */
@@ -736,8 +740,8 @@ body.stale #updated { color: var(--alert); }
 .solar-event.sunset-event .solar-tooltip { color: var(--muted); }
 
 @media (max-width: 599px) {
-  .topbar { align-items: flex-start; }
-  .topbar-status { flex: 1 0 100%; justify-content: flex-start; }
+  .topbar { align-items: center; }
+  .topbar-status { flex: 0 1 auto; justify-content: flex-end; }
   .solar-times { padding: 6px 10px; }
 }
 
@@ -800,22 +804,28 @@ body.stale #updated { color: var(--alert); }
 @media (max-width: 899px) {
   .topbar {
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "identity" "tabs" "status";
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "identity status";
     gap: 10px;
+    align-items: center;
   }
-  .identity { grid-area: identity; }
-  .topbar-status { grid-area: status; flex: none; justify-content: flex-start; }
+  .identity { grid-area: identity; min-width: 0; }
+  .topbar-status { grid-area: status; flex: 0 1 auto; max-width: 62vw; justify-content: flex-end; gap: 6px; }
   .tabs {
-    position: static;
-    grid-area: tabs;
+    position: fixed;
+    z-index: 30;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    grid-area: auto;
     height: auto;
-    padding: 0;
-    background: transparent;
-    justify-content: flex-start;
+    justify-content: space-around;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--hairline);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
   }
-  .tabs a { flex-direction: row; gap: 6px; font-size: 12px; border-radius: 999px; flex: 0 0 auto; min-height: 38px; }
-  .page { padding-bottom: clamp(16px, 3vw, 28px); }
+  .tabs a { flex-direction: row; gap: 6px; font-size: 12px; border-radius: 999px; flex: 1 1 0; min-height: 44px; }
+  .page { padding-bottom: calc(clamp(16px, 3vw, 28px) + 56px + env(safe-area-inset-bottom)); }
 }
 
 .screen[hidden] { display: none; }
