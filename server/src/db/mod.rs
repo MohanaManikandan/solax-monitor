@@ -54,6 +54,9 @@ pub struct WeatherHour {
     pub diffuse_radiation_w_m2: Option<f64>,
     pub uv_index: Option<f64>,
     pub cloud_cover_pct: Option<f64>,
+    pub cloud_cover_low_pct: Option<f64>,
+    pub cloud_cover_mid_pct: Option<f64>,
+    pub cloud_cover_high_pct: Option<f64>,
     pub relative_humidity_pct: Option<f64>,
     pub dew_point_c: Option<f64>,
     pub wind_speed_kmh: Option<f64>,
@@ -171,6 +174,27 @@ fn signed_slot_sql(slot: &str) -> String {
     format!("(CASE WHEN {slot} < 32768 THEN {slot} ELSE {slot} - 65536 END)")
 }
 
+/// Add weather fields introduced after the initial hourly table. Keeping this
+/// migration additive preserves rows already collected for historical views.
+fn add_weather_columns(connection: &Connection) -> Result<()> {
+    let existing = {
+        let mut statement = connection.prepare("PRAGMA table_info(weather_hourly)")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(1))?;
+        let columns = rows.collect::<rusqlite::Result<HashSet<_>>>()?;
+        columns
+    };
+    for (name, definition) in [
+        ("cloud_cover_low_pct", "cloud_cover_low_pct REAL"),
+        ("cloud_cover_mid_pct", "cloud_cover_mid_pct REAL"),
+        ("cloud_cover_high_pct", "cloud_cover_high_pct REAL"),
+    ] {
+        if !existing.contains(name) {
+            connection.execute_batch(&format!("ALTER TABLE weather_hourly ADD COLUMN {definition};"))?;
+        }
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn open(path: &Path, registry: Arc<Registry>, timezone: Tz) -> Result<Self> {
         if let Some(parent) = path.parent() {
@@ -230,6 +254,9 @@ impl Store {
                 diffuse_radiation_w_m2 REAL,
                 uv_index REAL,
                 cloud_cover_pct REAL,
+                cloud_cover_low_pct REAL,
+                cloud_cover_mid_pct REAL,
+                cloud_cover_high_pct REAL,
                 relative_humidity_pct REAL,
                 dew_point_c REAL,
                 wind_speed_kmh REAL,
@@ -240,6 +267,7 @@ impl Store {
                 PRIMARY KEY (location_id, valid_at)
              ) WITHOUT ROWID;",
         )?;
+        add_weather_columns(&connection)?;
         connection.execute_batch(daily::CREATE_TABLE)?;
         daily::add_missing_columns(&connection).map_err(|error| explain_read_only(error.into(), path))?;
 
@@ -349,11 +377,12 @@ impl Store {
                 "INSERT INTO weather_hourly (
                     location_id, valid_at, fetched_at, temperature_c, apparent_temperature_c,
                     weather_code, is_day, shortwave_radiation_w_m2, direct_radiation_w_m2,
-                    diffuse_radiation_w_m2, uv_index, cloud_cover_pct, relative_humidity_pct,
+                    diffuse_radiation_w_m2, uv_index, cloud_cover_pct, cloud_cover_low_pct,
+                    cloud_cover_mid_pct, cloud_cover_high_pct, relative_humidity_pct,
                     dew_point_c, wind_speed_kmh, wind_direction_deg, wind_gusts_kmh,
                     precipitation_mm, precipitation_probability_pct
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                           ?15, ?16, ?17, ?18, ?19)
+                           ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
                  ON CONFLICT(location_id, valid_at) DO UPDATE SET
                     fetched_at=excluded.fetched_at, temperature_c=excluded.temperature_c,
                     apparent_temperature_c=excluded.apparent_temperature_c,
@@ -362,6 +391,9 @@ impl Store {
                     direct_radiation_w_m2=excluded.direct_radiation_w_m2,
                     diffuse_radiation_w_m2=excluded.diffuse_radiation_w_m2,
                     uv_index=excluded.uv_index, cloud_cover_pct=excluded.cloud_cover_pct,
+                    cloud_cover_low_pct=excluded.cloud_cover_low_pct,
+                    cloud_cover_mid_pct=excluded.cloud_cover_mid_pct,
+                    cloud_cover_high_pct=excluded.cloud_cover_high_pct,
                     relative_humidity_pct=excluded.relative_humidity_pct,
                     dew_point_c=excluded.dew_point_c, wind_speed_kmh=excluded.wind_speed_kmh,
                     wind_direction_deg=excluded.wind_direction_deg,
@@ -371,6 +403,7 @@ impl Store {
                     hour.apparent_temperature_c, hour.weather_code, hour.is_day.map(|value| if value { 1_i64 } else { 0_i64 }),
                     hour.shortwave_radiation_w_m2, hour.direct_radiation_w_m2,
                     hour.diffuse_radiation_w_m2, hour.uv_index, hour.cloud_cover_pct,
+                    hour.cloud_cover_low_pct, hour.cloud_cover_mid_pct, hour.cloud_cover_high_pct,
                     hour.relative_humidity_pct, hour.dew_point_c, hour.wind_speed_kmh,
                     hour.wind_direction_deg, hour.wind_gusts_kmh, hour.precipitation_mm,
                     hour.precipitation_probability_pct],
@@ -385,7 +418,8 @@ impl Store {
         let mut statement = connection.prepare(
             "SELECT valid_at, fetched_at, temperature_c, apparent_temperature_c, weather_code, is_day,
                     shortwave_radiation_w_m2, direct_radiation_w_m2, diffuse_radiation_w_m2,
-                    uv_index, cloud_cover_pct, relative_humidity_pct, dew_point_c, wind_speed_kmh,
+                    uv_index, cloud_cover_pct, cloud_cover_low_pct, cloud_cover_mid_pct,
+                    cloud_cover_high_pct, relative_humidity_pct, dew_point_c, wind_speed_kmh,
                     wind_direction_deg, wind_gusts_kmh, precipitation_mm, precipitation_probability_pct
              FROM weather_hourly WHERE location_id=?1 AND valid_at>=?2 AND valid_at<?3 ORDER BY valid_at",
         )?;
@@ -396,9 +430,11 @@ impl Store {
                 weather_code: row.get(4)?, is_day: row.get::<_, Option<i64>>(5)?.map(|v| v != 0),
                 shortwave_radiation_w_m2: row.get(6)?, direct_radiation_w_m2: row.get(7)?,
                 diffuse_radiation_w_m2: row.get(8)?, uv_index: row.get(9)?, cloud_cover_pct: row.get(10)?,
-                relative_humidity_pct: row.get(11)?, dew_point_c: row.get(12)?, wind_speed_kmh: row.get(13)?,
-                wind_direction_deg: row.get(14)?, wind_gusts_kmh: row.get(15)?, precipitation_mm: row.get(16)?,
-                precipitation_probability_pct: row.get(17)?,
+                cloud_cover_low_pct: row.get(11)?, cloud_cover_mid_pct: row.get(12)?,
+                cloud_cover_high_pct: row.get(13)?, relative_humidity_pct: row.get(14)?,
+                dew_point_c: row.get(15)?, wind_speed_kmh: row.get(16)?,
+                wind_direction_deg: row.get(17)?, wind_gusts_kmh: row.get(18)?, precipitation_mm: row.get(19)?,
+                precipitation_probability_pct: row.get(20)?,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(anyhow::Error::from)

@@ -201,7 +201,8 @@ async fn fetch_weather(
     const VARIABLES: &[&str] = &[
         "temperature_2m", "apparent_temperature", "weather_code", "is_day",
         "shortwave_radiation", "direct_radiation", "diffuse_radiation", "uv_index",
-        "cloud_cover", "relative_humidity_2m", "dew_point_2m", "wind_speed_10m",
+        "cloud_cover", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high",
+        "relative_humidity_2m", "dew_point_2m", "wind_speed_10m",
         "wind_direction_10m", "wind_gusts_10m", "precipitation", "precipitation_probability",
     ];
     let options = forecast::Options {
@@ -234,6 +235,9 @@ async fn fetch_weather(
             direct_radiation_w_m2: number("direct_radiation"),
             diffuse_radiation_w_m2: number("diffuse_radiation"),
             uv_index: number("uv_index"), cloud_cover_pct: number("cloud_cover"),
+            cloud_cover_low_pct: number("cloud_cover_low"),
+            cloud_cover_mid_pct: number("cloud_cover_mid"),
+            cloud_cover_high_pct: number("cloud_cover_high"),
             relative_humidity_pct: number("relative_humidity_2m"),
             dew_point_c: number("dew_point_2m"), wind_speed_kmh: number("wind_speed_10m"),
             wind_direction_deg: number("wind_direction_10m"), wind_gusts_kmh: number("wind_gusts_10m"),
