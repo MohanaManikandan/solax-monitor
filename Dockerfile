@@ -9,7 +9,8 @@ RUN npm run build
 
 # Build stage. musl-dev is what the bundled SQLite needs to compile.
 FROM rust:1-alpine AS build
-RUN apk add --no-cache musl-dev
+# AWS-LC, used by the Open-Meteo client's TLS stack, builds through CMake.
+RUN apk add --no-cache musl-dev cmake perl
 WORKDIR /build
 # The dependencies first, against stand-in sources, as a layer of their own:
 # a change to the code then rebuilds only this workspace's two crates, not

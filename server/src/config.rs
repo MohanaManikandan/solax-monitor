@@ -5,7 +5,6 @@ use anyhow::{bail, Context, Result};
 use chrono_tz::Tz;
 use serde::Deserialize;
 
-use crate::clock::Window;
 use crate::inverter::{split_endpoint, Endpoint};
 
 /// Settings with every value already parsed into the type the app works with,
@@ -16,8 +15,8 @@ pub struct Config {
     pub server: Server,
     pub storage: Storage,
     pub site: Site,
-    /// Keys an older solax-rs config carries that do nothing here, by
-    /// section and name, so start-up can say they can go.
+    pub weather: Weather,
+    /// Obsolete config keys accepted for migration, by section and name.
     pub leftover_keys: Vec<&'static str>,
 }
 
@@ -37,8 +36,6 @@ pub struct Inverter {
     pub derated_output_kw: f64,
     pub poll_interval: Duration,
     pub allow_public_address: bool,
-    /// Hours worth polling. None polls around the clock.
-    pub poll_window: Option<Window>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -63,6 +60,12 @@ pub struct Site {
     pub panel_kwp: Option<f64>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct Weather {
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
 /// The file exactly as written, before any value is parsed. Every table
 /// refuses a key it does not know, so a line written under the wrong section
 /// stops the server with its name rather than being quietly ignored.
@@ -74,6 +77,14 @@ struct ConfigFile {
     storage: StorageTable,
     #[serde(default)]
     site: SiteTable,
+    weather: WeatherTable,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WeatherTable {
+    latitude: f64,
+    longitude: f64,
 }
 
 #[derive(Deserialize)]
@@ -97,8 +108,7 @@ struct InverterTable {
     poll_interval_seconds: u64,
     #[serde(default)]
     allow_public_address: bool,
-    /// Local times bounding the hours worth polling, as "HH:MM". Leave both
-    /// out to poll around the clock. Set both or neither.
+    /// Fixed poll times from older configs. They no longer control polling.
     #[serde(default)]
     poll_from: Option<String>,
     #[serde(default)]
@@ -161,12 +171,6 @@ fn default_timezone() -> String {
     "Asia/Kolkata".to_string()
 }
 
-fn parse_time(value: &str, field: &str) -> Result<chrono::NaiveTime> {
-    chrono::NaiveTime::parse_from_str(value.trim(), "%H:%M")
-        .or_else(|_| chrono::NaiveTime::parse_from_str(value.trim(), "%H:%M:%S"))
-        .map_err(|_| anyhow::anyhow!("{field} {value:?} is not a time like \"05:00\""))
-}
-
 pub fn path() -> PathBuf {
     std::env::var_os("SOLAX_CONFIG")
         .map(PathBuf::from)
@@ -200,6 +204,12 @@ impl ConfigFile {
         if self.storage.import_csv_dir.is_some() {
             leftover_keys.push("storage.import_csv_dir");
         }
+        if self.inverter.poll_from.is_some() {
+            leftover_keys.push("inverter.poll_from");
+        }
+        if self.inverter.poll_until.is_some() {
+            leftover_keys.push("inverter.poll_until");
+        }
         Ok(Config {
             inverter: self.inverter.parse()?,
             server: self.server,
@@ -207,6 +217,10 @@ impl ConfigFile {
             site: Site {
                 co2_kg_per_kwh: self.site.co2_kg_per_kwh,
                 panel_kwp: self.site.panel_kwp,
+            },
+            weather: Weather {
+                latitude: self.weather.latitude,
+                longitude: self.weather.longitude,
             },
             leftover_keys,
         })
@@ -216,7 +230,6 @@ impl ConfigFile {
 impl InverterTable {
     fn parse(self) -> Result<Inverter> {
         let endpoint = split_endpoint(&self.address)?;
-        let poll_window = self.poll_window()?;
         let max_output_kw = self.max_output_kw.unwrap_or(self.rating_kw);
         Ok(Inverter {
             endpoint,
@@ -232,22 +245,7 @@ impl InverterTable {
                 .unwrap_or((0.75 * max_output_kw * 1000.0).round() / 1000.0),
             poll_interval: Duration::from_secs(self.poll_interval_seconds),
             allow_public_address: self.allow_public_address,
-            poll_window,
         })
-    }
-
-    /// Both ends are required together: one alone has no defensible meaning,
-    /// and silently ignoring it would leave the inverter polled all night
-    /// while the config says otherwise.
-    fn poll_window(&self) -> Result<Option<Window>> {
-        match (&self.poll_from, &self.poll_until) {
-            (None, None) => Ok(None),
-            (Some(from), Some(until)) => Ok(Some(Window {
-                from: parse_time(from, "inverter.poll_from")?,
-                until: parse_time(until, "inverter.poll_until")?,
-            })),
-            _ => bail!("set both inverter.poll_from and inverter.poll_until, or neither"),
-        }
     }
 }
 
@@ -326,6 +324,16 @@ impl Config {
                 bail!("site.panel_kwp must be a number above zero");
             }
         }
+        if !self.weather.latitude.is_finite()
+            || !(-90.0..=90.0).contains(&self.weather.latitude)
+        {
+            bail!("weather.latitude must be between -90 and 90");
+        }
+        if !self.weather.longitude.is_finite()
+            || !(-180.0..=180.0).contains(&self.weather.longitude)
+        {
+            bail!("weather.longitude must be between -180 and 180");
+        }
         Ok(())
     }
 }
@@ -345,6 +353,10 @@ token = "test-token"
 
 [storage]
 database_path = "solax.db"
+
+[weather]
+latitude = 12.9716
+longitude = 77.5946
 "#;
 
     #[test]

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -13,7 +14,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::broadcast;
 
-use crate::clock;
+use crate::clock::{self, Window};
 use crate::config::Config;
 use crate::db::Store;
 use crate::metrics::{fault_code_label, run_mode_label, Registry};
@@ -25,6 +26,7 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub registry: Arc<Registry>,
     pub store: Store,
+    pub solar_windows: Arc<std::sync::RwLock<BTreeMap<NaiveDate, Window>>>,
     pub updates: broadcast::Sender<Arc<solax_api::LiveEvent>>,
     pub curves: crate::projection::CurveCache,
 }

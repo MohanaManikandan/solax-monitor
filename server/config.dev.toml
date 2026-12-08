@@ -4,8 +4,6 @@
 [inverter]
 address = "127.0.0.1:9"
 dongle_serial = "DEVELOPMENT"
-poll_from = "05:00"
-poll_until = "19:00"
 max_output_kw = 3.3
 
 [server]
@@ -15,6 +13,10 @@ token = "change-me"
 [storage]
 database_path = "data/solax.db"
 timezone = "Asia/Kolkata"
+
+[weather]
+latitude = 12.9716
+longitude = 77.5946
 
 [site]
 panel_kwp = 3.665

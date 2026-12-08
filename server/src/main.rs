@@ -11,6 +11,7 @@ mod broadcast;
 mod downsample;
 mod now;
 mod projection;
+mod weather;
 #[cfg(test)]
 mod test_support;
 
@@ -42,16 +43,6 @@ async fn main() -> Result<()> {
     let timezone = config.storage.timezone;
     let registry = Arc::new(metrics::load()?);
 
-    match config.inverter.poll_window {
-        Some(window) => tracing::info!(
-            from = %window.from.format("%H:%M"),
-            until = %window.until.format("%H:%M"),
-            zone = %timezone.name(),
-            "polling only within these hours"
-        ),
-        None => tracing::info!("polling around the clock"),
-    }
-
     tracing::info!(
         metrics = registry.metrics().len(),
         highest_index = registry.highest_index(),
@@ -68,7 +59,7 @@ async fn main() -> Result<()> {
         "inverter limits"
     );
     for key in &config.leftover_keys {
-        tracing::warn!(key, "left over from solax-rs and has no effect here; it can be removed");
+        tracing::warn!(key, "obsolete config key has no effect here; it can be removed");
     }
     if config.inverter.limit_is_the_rating {
         tracing::warn!(
@@ -81,6 +72,25 @@ async fn main() -> Result<()> {
     let store = db::Store::open(&config.storage.database_path, registry.clone(), timezone)?
         .with_output_limit(config.inverter.max_output_kw * 1000.0)
         .with_derated_output(config.inverter.derated_output_kw * 1000.0);
+    let location_id = store.ensure_location(config.weather.latitude, config.weather.longitude)?;
+    let solar_windows = weather::load_windows(&store, location_id, timezone)?;
+    let today = clock::today(timezone);
+    let initial_window = weather::window_for(&solar_windows, today);
+    tracing::info!(
+        latitude = config.weather.latitude,
+        longitude = config.weather.longitude,
+        from = %initial_window.from.format("%H:%M"),
+        until = %initial_window.until.format("%H:%M"),
+        zone = %timezone.name(),
+        "polling according to the solar schedule"
+    );
+    tokio::spawn(weather::refresh_forever(
+        store.clone(),
+        location_id,
+        config.weather,
+        timezone,
+        solar_windows.clone(),
+    ));
 
     let (updates, _) = tokio::sync::broadcast::channel(64);
 
@@ -88,6 +98,7 @@ async fn main() -> Result<()> {
         config: config.clone(),
         registry: registry.clone(),
         store: store.clone(),
+        solar_windows,
         updates: updates.clone(),
         curves: projection::CurveCache::default(),
     };
@@ -109,42 +120,48 @@ async fn main() -> Result<()> {
 async fn poll_forever(state: api::AppState) {
     let interval = state.config.inverter.poll_interval;
     let timezone = state.config.storage.timezone;
-    let poll_window = state.config.inverter.poll_window;
     let mut client: Option<inverter::Client> = None;
     let mut failures: u32 = 0;
     let mut asleep = false;
 
     loop {
-        // Outside the configured hours the inverter has powered down and the
+        // Outside the solar window the inverter has powered down and the
         // dongle stops answering, so polling would only manufacture failures.
         // Sleep to the boundary rather than waking every interval to find the
         // same thing, but in capped steps so a suspend or a clock correction
         // cannot leave this asleep past sunrise.
-        if let Some(window) = poll_window {
-            let now = chrono::Utc::now().with_timezone(&timezone);
-            if !window.contains(now) {
-                let resumes = window.next_start(timezone, now);
-                let remaining = (resumes - now.timestamp()).max(0) as u64;
-                if !asleep {
-                    asleep = true;
-                    // Drop the connection so the next poll re-resolves the
-                    // address: a night is long enough for a DHCP lease to move.
-                    client = None;
-                    failures = 0;
-                    tracing::info!(resumes_in_seconds = remaining, "outside polling hours, sleeping");
-                    broadcast::publish_poller_state(&state);
-                }
-                tokio::time::sleep(Duration::from_secs(
-                    remaining.min(MAX_SLEEP_SECONDS_OUTSIDE_POLL_HOURS).max(1),
-                ))
-                .await;
-                continue;
-            }
-            if asleep {
-                asleep = false;
-                tracing::info!("inside polling hours, resuming");
+        let now = chrono::Utc::now().with_timezone(&timezone);
+        let window = weather::window_for(&state.solar_windows, now.date_naive());
+        if !window.contains(now) {
+            let resume_window = if now.time() < window.from {
+                window
+            } else {
+                weather::window_for(
+                    &state.solar_windows,
+                    now.date_naive() + chrono::Duration::days(1),
+                )
+            };
+            let resumes = resume_window.next_start(timezone, now);
+            let remaining = (resumes - now.timestamp()).max(0) as u64;
+            if !asleep {
+                asleep = true;
+                // Drop the connection so the next poll re-resolves the
+                // address: a night is long enough for a DHCP lease to move.
+                client = None;
+                failures = 0;
+                tracing::info!(resumes_in_seconds = remaining, "outside polling hours, sleeping");
                 broadcast::publish_poller_state(&state);
             }
+            tokio::time::sleep(Duration::from_secs(
+                remaining.min(MAX_SLEEP_SECONDS_OUTSIDE_POLL_HOURS).max(1),
+            ))
+            .await;
+            continue;
+        }
+        if asleep {
+            asleep = false;
+            tracing::info!("inside polling hours, resuming");
+            broadcast::publish_poller_state(&state);
         }
 
         let started = tokio::time::Instant::now();

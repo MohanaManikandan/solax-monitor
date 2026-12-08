@@ -22,15 +22,21 @@ pub fn poller_state(state: &AppState) -> PollerState {
 
 pub fn poller_state_at(state: &AppState, now: DateTime<Tz>) -> PollerState {
     let timezone = state.config.storage.timezone;
-    let poll_window = state.config.inverter.poll_window;
-    let (sleeping, resumes_at) = match poll_window {
-        Some(window) if !window.contains(now) => (true, Some(window.next_start(timezone, now))),
-        _ => (false, None),
+    let window = crate::weather::window_for(&state.solar_windows, now.date_naive());
+    let sleeping = !window.contains(now);
+    let resume_window = if now.time() < window.from {
+        window
+    } else {
+        crate::weather::window_for(
+            &state.solar_windows,
+            now.date_naive() + chrono::Duration::days(1),
+        )
     };
+    let resumes_at = sleeping.then(|| resume_window.next_start(timezone, now));
     PollerState {
         sleeping,
         resumes_at,
-        window: poll_window.map(|window| PollWindow {
+        window: Some(PollWindow {
             from: window.from.format("%H:%M").to_string(),
             until: window.until.format("%H:%M").to_string(),
         }),

@@ -23,6 +23,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
 thiserror = "2"
 futures-util = "0.3"
+open-meteo-rs = "0.3"
 solax-api = { path = "../crates/solax-api" }
 
 [dev-dependencies]

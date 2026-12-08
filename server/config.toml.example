@@ -37,14 +37,6 @@ max_output_kw = 3.3
 poll_interval_seconds = 10
 allow_public_address = false
 
-# Local times bounding the hours worth polling, in the timezone below. After
-# dark the inverter powers down and the dongle stops answering, so polling
-# would only manufacture a failed request and a warning line every minute.
-# Leave both out to poll around the clock. Written the other way round, for
-# example "22:00" to "06:00", the window wraps midnight.
-poll_from = "05:00"
-poll_until = "19:00"
-
 [server]
 bind = "0.0.0.0:8080"
 
@@ -55,6 +47,11 @@ token = "change-me"
 [storage]
 database_path = "/app/solax-data/solax.db"
 timezone = "Asia/Kolkata"
+
+[weather]
+# Coordinates of the inverter location used to request sunrise and sunset.
+latitude = 12.9716
+longitude = 77.5946
 
 [site]
 # kg of CO2 per kWh of grid electricity displaced, for the CO2 avoided

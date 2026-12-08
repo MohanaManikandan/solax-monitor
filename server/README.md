@@ -168,29 +168,40 @@ reading in view passes start-up, as in the first minutes of the morning, the
 line is fitted as it is. A zoom fits everything in view, since zooming in there
 is asking to see it.
 
-## Polling hours
+## Solar polling schedule
 
 ```toml
-poll_from = "05:00"
-poll_until = "19:00"
+[storage]
+timezone = "Asia/Kolkata"
+
+[weather]
+latitude = 12.9716
+longitude = 77.5946
 ```
 
-Local times in the configured timezone. After dark the inverter powers down
-and takes the dongle with it, so polling would only produce a failed request
-and a warning line every minute until sunrise. Outside the window the poller
-sleeps on a timer rather than waking each interval to find the same thing.
+The server requests only today's and tomorrow's sunrise and sunset from
+Open-Meteo for this location, using `storage.timezone` for local dates and
+times. It saves each fetched date in SQLite, associated with the configured
+coordinates and timezone. The records survive restarts and are retained for
+the planned historical view. It fetches at startup and at 00:05 local each
+day, retrying every 15 minutes after a failure. If a request fails, matching
+saved times remain in use; when there are no saved times for a date, polling
+falls back to 06:00–19:00 local.
+
+Weather data by Open-Meteo.com.
+
+After dark the inverter powers down and takes the dongle with it, so polling
+would only produce failed requests. Outside the solar window the poller sleeps
+on a timer rather than waking each interval to find the same thing.
 
 Each sleep is capped at fifteen minutes. Tokio's timers are monotonic and do
 not advance while a machine is suspended, so a single long await could wake
 well after sunrise; waking periodically bounds that at fifteen minutes and
 costs about forty timer fires a night.
 
-Leave both out to poll around the clock. Written the other way round, for
-example `"22:00"` to `"06:00"`, the window wraps midnight.
-
 The poller pushes its state over the live stream when it sleeps and wakes,
-and again to each page as it connects, so a quiet night shows `Asleep until
-05:00` rather than the fault styling. A page also asks `/api/v1/now`, which
+and again to each page as it connects, so a quiet night shows the next sunrise
+rather than the fault styling. A page also asks `/api/v1/now`, which
 carries the poller state, once when it loads and once each time it comes back
 into view, because a stream that stayed open through hours of silence has
 nothing new to announce. Neither is a timer: nothing asks on a schedule.

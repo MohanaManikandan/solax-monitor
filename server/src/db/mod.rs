@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveTime, Timelike};
 use chrono_tz::Tz;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -31,6 +31,13 @@ pub struct Snapshot {
     /// Raw values keyed by metric key. Missing when the sample has nothing in
     /// that slot, which is the case for imported CSV rows.
     pub raw: BTreeMap<String, i64>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SolarDay {
+    pub date: NaiveDate,
+    pub sunrise: NaiveTime,
+    pub sunset: NaiveTime,
 }
 
 #[derive(Clone)]
@@ -158,7 +165,8 @@ impl Store {
             .with_context(|| format!("opening {}", path.display()))?;
 
         connection.execute_batch(
-            "PRAGMA journal_mode = WAL;
+            "PRAGMA foreign_keys = ON;
+             PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA busy_timeout = 5000;
              CREATE TABLE IF NOT EXISTS samples (
@@ -170,7 +178,22 @@ impl Store {
                 raw_information TEXT,
                 raw_error       TEXT,
                 source          TEXT NOT NULL DEFAULT 'poll'
-             );",
+             );
+             CREATE TABLE IF NOT EXISTS inverter_locations (
+                id        INTEGER PRIMARY KEY,
+                latitude  REAL NOT NULL,
+                longitude REAL NOT NULL,
+                timezone  TEXT NOT NULL,
+                UNIQUE (latitude, longitude, timezone)
+             );
+             CREATE TABLE IF NOT EXISTS solar_schedule (
+                location_id INTEGER NOT NULL REFERENCES inverter_locations(id),
+                local_date  TEXT NOT NULL,
+                sunrise     INTEGER NOT NULL,
+                sunset      INTEGER NOT NULL,
+                fetched_at  INTEGER NOT NULL,
+                PRIMARY KEY (location_id, local_date)
+             ) WITHOUT ROWID;",
         )?;
         connection.execute_batch(daily::CREATE_TABLE)?;
         daily::add_missing_columns(&connection).map_err(|error| explain_read_only(error.into(), path))?;
@@ -195,6 +218,78 @@ impl Store {
         ranges.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;")?;
         *store.ranges.lock().unwrap() = Some(ranges);
         Ok(store)
+    }
+
+    /// Resolve the configured inverter location to a stable key. Config is
+    /// authoritative, so changing coordinates or timezone selects a new row.
+    pub fn ensure_location(&self, latitude: f64, longitude: f64) -> Result<i64> {
+        let connection = self.connection.lock().unwrap();
+        connection.execute(
+            "INSERT INTO inverter_locations (latitude, longitude, timezone)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT (latitude, longitude, timezone) DO NOTHING",
+            params![latitude, longitude, self.timezone.name()],
+        )?;
+        let id = connection.query_row(
+            "SELECT id FROM inverter_locations
+             WHERE latitude = ?1 AND longitude = ?2 AND timezone = ?3",
+            params![latitude, longitude, self.timezone.name()],
+            |row| row.get(0),
+        )?;
+        // Keep location and solar rows when config.toml switches locations;
+        // schedule history is also used by the planned historical views.
+        Ok(id)
+    }
+
+    pub fn solar_schedule(&self, location_id: i64, date: NaiveDate) -> Result<Option<SolarDay>> {
+        let connection = self.connection.lock().unwrap();
+        let times = connection
+            .query_row(
+                "SELECT sunrise, sunset FROM solar_schedule
+                 WHERE location_id = ?1 AND local_date = ?2",
+                params![location_id, date.to_string()],
+                |row| Ok((row.get::<_, u32>(0)?, row.get::<_, u32>(1)?)),
+            )
+            .optional()?;
+        times
+            .map(|(sunrise, sunset)| {
+                Ok(SolarDay {
+                    date,
+                    sunrise: NaiveTime::from_num_seconds_from_midnight_opt(sunrise, 0)
+                        .context("stored sunrise is outside a local day")?,
+                    sunset: NaiveTime::from_num_seconds_from_midnight_opt(sunset, 0)
+                        .context("stored sunset is outside a local day")?,
+                })
+            })
+            .transpose()
+    }
+
+    /// Atomically store the returned dates, retaining earlier dates for
+    /// historical views.
+    pub fn upsert_solar_schedule(&self, location_id: i64, days: &[SolarDay]) -> Result<()> {
+        anyhow::ensure!(!days.is_empty(), "Open-Meteo returned no solar dates");
+        let mut connection = self.connection.lock().unwrap();
+        let transaction = connection.transaction()?;
+        for day in days {
+            transaction.execute(
+                "INSERT INTO solar_schedule
+                    (location_id, local_date, sunrise, sunset, fetched_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(location_id, local_date) DO UPDATE SET
+                    sunrise = excluded.sunrise,
+                    sunset = excluded.sunset,
+                    fetched_at = excluded.fetched_at",
+                params![
+                    location_id,
+                    day.date.to_string(),
+                    day.sunrise.num_seconds_from_midnight(),
+                    day.sunset.num_seconds_from_midnight(),
+                    chrono::Utc::now().timestamp(),
+                ],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
     }
 
     /// SQLite keeps the space a cleanup frees inside the file, and the

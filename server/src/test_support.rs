@@ -96,8 +96,7 @@ pub fn midnight(date: NaiveDate) -> i64 {
         .timestamp()
 }
 
-/// A day whose power rises and falls as a sine between sunrise and sunset,
-/// polled from 05:00 to 19:00 local.
+/// A day whose power rises and falls as a sine between sunrise and sunset.
 pub struct SyntheticDay {
     pub date: NaiveDate,
     pub peak_watts: f64,
@@ -259,6 +258,10 @@ token = "{TOKEN}"
 [storage]
 database_path = "unused.db"
 timezone = "Asia/Kolkata"
+
+[weather]
+latitude = 12.9716
+longitude = 77.5946
 "#
         ))
         .expect("the test config is valid"),
@@ -268,11 +271,22 @@ timezone = "Asia/Kolkata"
 /// The whole server's state over a store in a fresh temporary folder.
 pub fn app_state() -> (tempfile::TempDir, crate::api::AppState) {
     let (folder, store) = store();
+    let config = config();
+    let location_id = store
+        .ensure_location(config.weather.latitude, config.weather.longitude)
+        .expect("the test location is valid");
+    let solar_windows = crate::weather::load_windows(
+        &store,
+        location_id,
+        config.storage.timezone,
+    )
+    .expect("the test solar schedule loads");
     let (updates, _) = tokio::sync::broadcast::channel(64);
     let state = crate::api::AppState {
-        config: config(),
+        config,
         registry: registry(),
         store,
+        solar_windows,
         updates,
         curves: crate::projection::CurveCache::default(),
     };
