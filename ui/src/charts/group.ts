@@ -14,6 +14,7 @@ export interface GroupMember {
 export class ChartGroup {
   zoomed = false;
   followsLive = false;
+  window: { min: number; max: number } | null = null;
   /** Where today's projection ends while it is shown, which every chart in
    * the group runs to; none while it is hidden or there is none. */
   projectionEnd: number | null = null;
@@ -29,15 +30,24 @@ export class ChartGroup {
 
   /** One chart's window moved: the others move with it. */
   moved(source: GroupMember, min: number, max: number): void {
+    this.window = { min, max };
     for (const member of this.members) {
       if (member !== source) member.followWindow(min, max);
     }
+  }
+
+  /** Forget a zoom when the selected day changes, without moving old charts. */
+  clearWindow(): void {
+    this.zoomed = false;
+    this.followsLive = false;
+    this.window = null;
   }
 
   /** Every chart back on its opening window, dropping any zoom. */
   reset(): void {
     this.zoomed = false;
     this.followsLive = false;
+    this.window = null;
     for (const member of this.members) member.resetWindow();
   }
 }

@@ -265,10 +265,18 @@ export function createHome(context: Context, state: AppState, controller: Contro
   const shown = (metric: Metric) => seriesShown(metric, state.toggles);
   const paintWeather = () => {
     const weather = state.weather;
-    if (!weather) return;
+    if (!weather || weather.date !== state.selectedDate || weather.hours.length === 0) {
+      weatherTimeline.replaceChildren();
+      weatherStrip.hidden = true;
+      return;
+    }
     const nowSeconds = Date.now() / 1000;
     const current = [...weather.hours].reverse().find((hour) => hour.valid_at <= nowSeconds) ?? weather.hours[0];
-    if (!current) return;
+    if (!current) {
+      weatherTimeline.replaceChildren();
+      weatherStrip.hidden = true;
+      return;
+    }
     const set = (key: string, value: string) => {
       const target = weatherCard.querySelector<HTMLElement>(`[data-weather="${key}"]`);
       if (target) target.textContent = value;
@@ -329,6 +337,7 @@ export function createHome(context: Context, state: AppState, controller: Contro
       item.title = weatherLabel(hour.weather_code ?? -1);
       return item;
     }));
+    weatherStrip.hidden = points.length === 0;
   };
   // The two charts share one window: zooming either zooms both.
   const group = new ChartGroup();

@@ -126,6 +126,7 @@ export class DayChart implements GroupMember {
    * builds the chart afresh; more readings for the same day redraw it and
    * keep any zoom, following the live edge unless zoomed away from it. */
   setData(data: DayData, projection: ProjectionPath | null): void {
+    if (this.data && this.data.date !== data.date) this.group.clearWindow();
     const drawn = this.yieldPosition >= 0 ? projection : null;
     const rebuild =
       this.plot === null ||
@@ -164,8 +165,6 @@ export class DayChart implements GroupMember {
   /** Back to the window the chart opens on, dropping any zoom. */
   resetWindow(): void {
     if (!this.plot || !this.data) return;
-    this.group.zoomed = false;
-    this.group.followsLive = false;
     const data = this.data;
     const hero = data.column(this.options.heroKey);
     const solarTimes = this.options.solarTimes();
@@ -244,9 +243,6 @@ export class DayChart implements GroupMember {
 
   private build(plotData: uPlot.AlignedData): void {
     this.plot?.destroy();
-    // A new day opens unzoomed, for the whole group.
-    this.group.zoomed = false;
-    this.group.followsLive = false;
     const { pane, options } = this;
     const width = this.width || this.element.clientWidth || 640;
     const height = this.height || FALLBACK_HEIGHT;
@@ -429,7 +425,9 @@ export class DayChart implements GroupMember {
     // from before generation included. This runs after it and puts back the
     // window every chart in the group opened on.
     plot.over.addEventListener("dblclick", () => this.group.reset());
-    this.resetWindow();
+    const window = this.group.zoomed ? this.group.window : null;
+    if (window) plot.setScale("x", window);
+    else this.resetWindow();
   }
 
   private seriesChanged(chart: uPlot, index: number | null, changed: uPlot.Series | undefined): void {
