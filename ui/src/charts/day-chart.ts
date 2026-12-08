@@ -323,6 +323,7 @@ export class DayChart implements GroupMember {
         today: this.options.isToday(this.data?.date ?? ""),
         nowSeconds: Date.now() / 1000,
         zoomed: this.group.zoomed,
+        showFutureSunset: this.yieldPosition >= 0 && options.shown(pane.metrics[this.yieldPosition]),
       })));
     }
     const hero = pane.metrics.find((metric) => metric.key === options.heroKey);

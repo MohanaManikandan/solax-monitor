@@ -85,6 +85,7 @@ export interface SolarMarkerState {
   nowSeconds: number;
   today: boolean;
   zoomed: boolean;
+  showFutureSunset: boolean;
 }
 
 function drawSolarIcon(context: CanvasRenderingContext2D, image: HTMLImageElement, x: number, y: number, ratio: number): void {
@@ -140,10 +141,10 @@ export function solarTimesPlugin(stateOf: () => SolarMarkerState): uPlot.Plugin 
         const scale = chart.scales.x;
         if (scale.min == null || scale.max == null) return;
         const events = [
-          { at: state.sunriseAt, icon: sunriseIcon },
-          { at: state.sunsetAt, icon: sunsetIcon },
-        ].filter((event): event is { at: number; icon: HTMLImageElement } =>
-          event.at !== null && event.at <= state.nowSeconds && event.at >= scale.min! && event.at <= scale.max!,
+          { at: state.sunriseAt, icon: sunriseIcon, future: false },
+          { at: state.sunsetAt, icon: sunsetIcon, future: state.showFutureSunset },
+        ].filter((event): event is { at: number; icon: HTMLImageElement; future: boolean } =>
+          event.at !== null && (event.at <= state.nowSeconds || event.future) && event.at >= scale.min! && event.at <= scale.max!,
         );
         if (!events.length) return;
         const context = chart.ctx;
