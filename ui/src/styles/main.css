@@ -64,8 +64,8 @@ body {
 .serial-toggle:hover { color: var(--text); background: var(--surface); }
 .serial-toggle:focus-visible { outline: 2px solid var(--sun); outline-offset: 2px; }
 .serial-toggle[aria-pressed="false"] { border: 1px solid var(--muted); background: color-mix(in srgb, var(--text) 8%, var(--well)); color: var(--text); }
-.serial-subtitle-value { display: inline-block; overflow: hidden; white-space: nowrap; vertical-align: bottom; }
-.stat[data-system="inverter_serial"] .reading .live { display: inline-block; overflow: hidden; text-align: right; white-space: nowrap; }
+.serial-subtitle-value { display: inline-block; white-space: nowrap; vertical-align: bottom; }
+.stat[data-system="inverter_serial"] .reading .live { display: inline-block; font-size: 0.88em; text-align: right; white-space: nowrap; }
 
 .pill {
   display: inline-flex;

@@ -490,6 +490,9 @@ export function createHome(context: Context, state: AppState, controller: Contro
     });
     sizeSlot(main, heights.main);
     sizeSlot(companion, heights.companion);
+    // Browser zoom changes both the plot's CSS size and canvas pixel ratio.
+    // Reposition the DOM weather markers after uPlot has resized its plot.
+    paintWeather();
   };
 
   const paintMeter = (watts: number, countdown: number | null) => {

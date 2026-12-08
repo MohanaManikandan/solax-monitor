@@ -114,7 +114,6 @@ export function createCards(context: Context): Cards {
   let showInverterNumber = false;
   const inverterSerial = context.registry.site.inverter_serial || "unknown";
   const serialMask = "•".repeat(Math.max(SERIAL_MASK.length, inverterSerial.length));
-  const serialWidth = Math.max(SERIAL_MASK.length, inverterSerial.length);
   try {
     showInverterNumber = localStorage.getItem("solax.show-inverter-number") === "true";
   } catch {
@@ -132,7 +131,6 @@ export function createCards(context: Context): Cards {
   const serialValue = systemValues.get("inverter_serial")!;
   const serialToggle = document.getElementById("serial-toggle") as HTMLButtonElement | null;
   serialValue.textContent = showInverterNumber ? inverterSerial : serialMask;
-  serialValue.style.width = `${serialWidth}ch`;
   if (serialToggle) {
     paintSerialToggle(serialToggle, showInverterNumber);
     serialToggle.addEventListener("click", () => {
@@ -158,7 +156,6 @@ export function createCards(context: Context): Cards {
       subtitle.replaceChildren();
       const serial = document.createElement("span");
       serial.className = "serial-subtitle-value";
-      serial.style.width = `${serialWidth}ch`;
       serial.textContent = inverterSerial;
       subtitle.append(serial, document.createTextNode(" on your local network"));
     }
@@ -168,7 +165,6 @@ export function createCards(context: Context): Cards {
       subtitle.replaceChildren();
       const serial = document.createElement("span");
       serial.className = "serial-subtitle-value";
-      serial.style.width = `${serialWidth}ch`;
       serial.textContent = serialMask;
       subtitle.append(serial, document.createTextNode(" on your local network"));
     }

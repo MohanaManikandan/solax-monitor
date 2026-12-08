@@ -16,8 +16,9 @@ export interface WindowInput {
 
 /**
  * The stretch of a day worth reading: from the first reading that produced
- * power to the latest reading, or on a past day to the last one that
- * produced. With a projection, today runs on to where the projection ends.
+ * power to the latest reading. On a past day, keep the full recorded span,
+ * including readings after generation stops. With a projection, today runs
+ * on to where the projection ends.
  * A day with no generation yet falls back to its readings, and an empty one
  * to the whole day.
  */
@@ -41,6 +42,6 @@ export function defaultWindow(input: WindowInput): { min: number; max: number } 
   const min = isToday && sunriseStart != null
     ? Math.min(first, sunriseStart)
     : isToday && sunriseAt != null ? Math.min(first, sunriseAt) : first;
-  const end = isToday ? fullDay ? projectionEnd ?? latest : Math.max(latest, projectionEnd ?? latest, nowSeconds) : (lastProducing ?? latest);
+  const end = isToday ? fullDay ? projectionEnd ?? latest : Math.max(latest, projectionEnd ?? latest, nowSeconds) : latest;
   return { min, max: Math.max(end, min + 60) };
 }
