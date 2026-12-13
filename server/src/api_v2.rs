@@ -14,8 +14,8 @@ use axum::{Json, Router};
 use chrono::{Duration, NaiveDate, TimeZone};
 use serde::Deserialize;
 use solax_api::v2::{
-    ApiVersion, Cleaning, CloseCycleRequest, Day, DaySummary, ForecastResponse, HistorySpan,
-    ImpactPageSettings, LedgerData, LocationPageSettings, MeterReading, Now, Registry,
+    ApiVersion, Cleaning, CloseCycleRequest, Day, DaySummary, FaultEvent, ForecastResponse,
+    HistorySpan, ImpactPageSettings, LedgerData, LocationPageSettings, MeterReading, Now, Registry,
     SavingsSettings, Site, SiteSettings, SystemPageSettings, TariffPageSettings, ValidationError,
     ValidationErrors, WeatherDay, WeatherDaysResponse,
 };
@@ -37,6 +37,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/weather", get(api_v1::weather_handler))
         .route("/weather/days", get(weather_days_handler))
         .route("/forecast", get(forecast_handler))
+        .route("/faults", get(faults_handler))
         .route("/export", get(crate::api::export_handler))
         .route("/settings", get(get_settings_handler))
         .route("/ledger", get(get_ledger_handler))
@@ -116,6 +117,7 @@ async fn version_handler(State(state): State<AppState>) -> Json<ApiVersion> {
             "weather-range".to_string(),
             "forecast".to_string(),
             "settings".to_string(),
+            "faults".to_string(),
         ],
         read_only: state.config.server.read_only,
     })
@@ -199,16 +201,33 @@ async fn days_handler(
     Query(query): Query<DaysQuery>,
 ) -> Result<Json<Vec<DaySummary>>, ApiError> {
     let (from, to) = api_v1::parse_day_range(&query, analytics::MAX_DAYS_PER_V2_REQUEST)?;
-    let today = clock::today(state.config.storage.timezone);
+    let timezone = state.config.storage.timezone;
+    let today = clock::today(timezone);
     let rows = analytics::all_day_summaries(&state.store, &state.registry, from, to, today).await?;
-    Ok(Json(
-        rows.into_iter()
-            .map(|v1| DaySummary {
-                v1,
-                fault_events: None,
-            })
-            .collect(),
-    ))
+    let mut out = Vec::with_capacity(rows.len());
+    for v1 in rows {
+        let fault_events = if v1.fault_readings == 0 {
+            Some(0)
+        } else if let Ok(date) = NaiveDate::parse_from_str(&v1.date, "%Y-%m-%d") {
+            let (d_from, d_to) = clock::day_bounds(timezone, date);
+            Some(state.store.fault_events(d_from, d_to).await?.len() as u32)
+        } else {
+            None
+        };
+        out.push(DaySummary { v1, fault_events });
+    }
+    Ok(Json(out))
+}
+
+async fn faults_handler(
+    State(state): State<AppState>,
+    Query(query): Query<DaysQuery>,
+) -> Result<Json<Vec<FaultEvent>>, ApiError> {
+    let (from, to) = api_v1::parse_day_range(&query, analytics::MAX_DAYS_PER_REQUEST)?;
+    let timezone = state.config.storage.timezone;
+    let (range_start, _) = clock::day_bounds(timezone, from);
+    let (_, range_end) = clock::day_bounds(timezone, to);
+    Ok(Json(state.store.fault_events(range_start, range_end).await?))
 }
 
 const MAX_FORECAST_DAYS: u32 = 14;
@@ -683,9 +702,10 @@ mod tests {
     use axum::http::{Method, StatusCode};
     use chrono::{NaiveDate, TimeZone};
     use solax_api::v2::{
-        ApiVersion, Cleaning, CloseCycleRequest, ClosedCycle, Day, DaySummary, ForecastResponse,
-        LedgerData, LocationPageSettings, MeterReading, Now, Registry, SettingsState, SiteSettings,
-        SystemPageSettings, TariffKind, TariffPageSettings, ValidationErrors, WeatherDaysResponse,
+        ApiVersion, Cleaning, CloseCycleRequest, ClosedCycle, Day, DaySummary, FaultEvent,
+        ForecastResponse, LedgerData, LocationPageSettings, MeterReading, Now, Registry,
+        SettingsState, SiteSettings, SystemPageSettings, TariffKind, TariffPageSettings,
+        ValidationErrors, WeatherDaysResponse,
     };
 
     use crate::test_support::{self, get, SyntheticDay, TOKEN};
@@ -1332,5 +1352,96 @@ longitude = 77.5946
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    fn fault_sample(ts: i64, error_code: Option<&str>) -> crate::inverter::Sample {
+        crate::inverter::Sample {
+            ts,
+            sn: "TEST".into(),
+            ver: "3.0".into(),
+            inverter_type: 22,
+            data: vec![0_i64; 25],
+            information: serde_json::json!(null),
+            error: error_code.map(|c| serde_json::json!({ "ErrorCode": c })),
+        }
+    }
+
+    #[tokio::test]
+    async fn faults_groups_consecutive_errors_and_badges_days() {
+        let (_folder, state) = test_support::app_state();
+        let d1 = NaiveDate::from_ymd_opt(2026, 9, 20).unwrap();
+        let d2 = NaiveDate::from_ymd_opt(2026, 9, 21).unwrap();
+
+        // Empty store returns [].
+        let (status, body) = get(&state, "/api/v2/faults?from=2026-09-20&to=2026-09-21", Some(TOKEN)).await;
+        assert_eq!(status, StatusCode::OK);
+        let empty: Vec<FaultEvent> = serde_json::from_slice(&body).unwrap();
+        assert!(empty.is_empty());
+
+        let base = test_support::midnight(d1) + 10 * 3600;
+        // 3 consecutive code "1" readings, then normal, then code "2" then code "1" at end.
+        let samples = vec![
+            fault_sample(base, Some("1")),
+            fault_sample(base + 10, Some("1")),
+            fault_sample(base + 20, Some("1")),
+            fault_sample(base + 30, None),
+            fault_sample(base + 40, Some("2")),
+            fault_sample(base + 50, Some("1")),
+        ];
+        for s in samples {
+            state.store.insert_sample(s).await.unwrap();
+        }
+        // Day 2 has only normal readings -> latest sample is normal, so all d1 faults ended.
+        SyntheticDay::clear(d2).insert(&state.store).await;
+
+        let (status, body) = get(&state, "/api/v2/faults?from=2026-09-20&to=2026-09-21", Some(TOKEN)).await;
+        assert_eq!(status, StatusCode::OK);
+        let events: Vec<FaultEvent> = serde_json::from_slice(&body).unwrap();
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0].started_at, base);
+        assert_eq!(events[0].ended_at, Some(base + 20));
+        assert_eq!(events[0].code, "1");
+        assert_eq!(events[0].label, "Grid Lost Fault");
+        assert_eq!(events[0].severity, solax_api::v2::FaultSeverity::Error);
+        assert_eq!(events[0].readings, 3);
+
+        assert_eq!(events[1].code, "2");
+        assert_eq!(events[1].label, "Grid Volt Fault");
+        assert_eq!(events[1].readings, 1);
+
+        assert_eq!(events[2].code, "1");
+        assert_eq!(events[2].ended_at, Some(base + 50));
+
+        // `/api/v2/days` reports fault_events count per day.
+        let (_, days_body) = get(&state, "/api/v2/days?from=2026-09-20&to=2026-09-21", Some(TOKEN)).await;
+        let days: Vec<DaySummary> = serde_json::from_slice(&days_body).unwrap();
+        assert_eq!(days[0].v1.fault_readings, 5);
+        assert_eq!(days[0].fault_events, Some(3));
+        assert_eq!(days[1].v1.fault_readings, 0);
+        assert_eq!(days[1].fault_events, Some(0));
+
+        // Ongoing fault (latest sample in DB is a fault) has ended_at = None.
+        let d3 = NaiveDate::from_ymd_opt(2026, 9, 22).unwrap();
+        let active_ts = test_support::midnight(d3) + 9 * 3600;
+        state
+            .store
+            .insert_sample(fault_sample(active_ts, Some("3")))
+            .await
+            .unwrap();
+        let (_, active_body) = get(&state, "/api/v2/faults?from=2026-09-22&to=2026-09-22", Some(TOKEN)).await;
+        let active: Vec<FaultEvent> = serde_json::from_slice(&active_body).unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].code, "3");
+        assert_eq!(active[0].label, "Grid Frequency Fault");
+        assert_eq!(active[0].ended_at, None);
+
+        // Reversed and over-limit ranges return 400.
+        for bad in [
+            "/api/v2/faults?from=2026-09-22&to=2026-09-20",
+            "/api/v2/faults?from=2024-01-01&to=2026-09-20",
+        ] {
+            let (status, _) = get(&state, bad, Some(TOKEN)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+        }
     }
 }

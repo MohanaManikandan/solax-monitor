@@ -1018,6 +1018,21 @@ impl Store {
         .await?
     }
 
+    /// Group consecutive faulted readings (`raw_error IS NOT NULL`) with the same
+    /// error code inside `[from, to]` into `FaultEvent`s.
+    pub async fn fault_events(
+        &self,
+        from: i64,
+        to: i64,
+    ) -> Result<Vec<solax_api::v2::FaultEvent>> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let connection = store.connection.lock().unwrap();
+            fault_events_in(&connection, from, to)
+        })
+        .await?
+    }
+
     /// Seed settings tables from `config` on first boot (no-op once seeded).
     pub fn seed_settings(&self, config: &crate::config::Config) -> Result<()> {
         let connection = self.connection.lock().unwrap();
@@ -1253,6 +1268,117 @@ pub struct Summary {
     pub peaks: BTreeMap<String, i64>,
     pub stored: i64,
     pub earliest: Option<i64>,
+}
+
+const MAX_FAULT_GAP_SECONDS: i64 = 600;
+
+fn fault_events_in(
+    connection: &Connection,
+    from: i64,
+    to: i64,
+) -> Result<Vec<solax_api::v2::FaultEvent>> {
+    use std::collections::BTreeMap;
+    use solax_api::v2::{FaultEvent, FaultSeverity};
+
+    let mut stmt = connection.prepare(
+        "SELECT ts, raw_error FROM samples
+         WHERE ts >= ?1 AND ts <= ?2 AND raw_error IS NOT NULL
+         ORDER BY ts",
+    )?;
+    let rows = stmt
+        .query_map(params![from, to], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let latest_ts: Option<i64> =
+        connection.query_row("SELECT MAX(ts) FROM samples", [], |row| row.get(0))?;
+
+    struct ActiveRun {
+        started_at: i64,
+        last_ts: i64,
+        readings: u32,
+    }
+
+    let mut normal_check = connection.prepare(
+        "SELECT 1 FROM samples WHERE ts > ?1 AND ts < ?2 AND raw_error IS NULL LIMIT 1",
+    )?;
+    let mut active: BTreeMap<String, ActiveRun> = BTreeMap::new();
+    let mut finished: Vec<FaultEvent> = Vec::new();
+
+    let close_run = |code: String, run: ActiveRun, finished: &mut Vec<FaultEvent>| {
+        finished.push(FaultEvent {
+            started_at: run.started_at,
+            ended_at: Some(run.last_ts),
+            label: crate::metrics::fault_code_label(&code),
+            code,
+            severity: FaultSeverity::Error,
+            readings: run.readings,
+        });
+    };
+
+    for (ts, raw_error) in rows {
+        let mut codes = crate::api::error_codes(&raw_error);
+        if codes.is_empty() {
+            codes.push(String::new());
+        }
+        codes.sort();
+        codes.dedup();
+
+        // Close any active code not present in this sample, or separated by a
+        // gap / intermediate normal reading.
+        let active_keys: Vec<String> = active.keys().cloned().collect();
+        for key in active_keys {
+            let keep = if codes.contains(&key) {
+                let last_ts = active[&key].last_ts;
+                ts - last_ts <= MAX_FAULT_GAP_SECONDS
+                    && !normal_check
+                        .exists(params![last_ts, ts])
+                        .unwrap_or(false)
+            } else {
+                false
+            };
+            if !keep {
+                if let Some(run) = active.remove(&key) {
+                    close_run(key, run, &mut finished);
+                }
+            }
+        }
+
+        for code in codes {
+            if let Some(run) = active.get_mut(&code) {
+                run.last_ts = ts;
+                run.readings += 1;
+            } else {
+                active.insert(
+                    code,
+                    ActiveRun {
+                        started_at: ts,
+                        last_ts: ts,
+                        readings: 1,
+                    },
+                );
+            }
+        }
+    }
+
+    for (code, run) in active {
+        let ongoing = latest_ts == Some(run.last_ts);
+        finished.push(FaultEvent {
+            started_at: run.started_at,
+            ended_at: if ongoing { None } else { Some(run.last_ts) },
+            label: crate::metrics::fault_code_label(&code),
+            code,
+            severity: FaultSeverity::Error,
+            readings: run.readings,
+        });
+    }
+
+    finished.sort_by_key(|event| (event.started_at, event.code.clone()));
+    Ok(finished)
 }
 
 #[cfg(test)]
