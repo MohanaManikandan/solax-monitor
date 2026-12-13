@@ -4,7 +4,9 @@
 //! new capabilities without breaking v1 clients.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
+use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
@@ -38,7 +40,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/weather/days", get(weather_days_handler))
         .route("/forecast", get(forecast_handler))
         .route("/faults", get(faults_handler))
-        .route("/export", get(crate::api::export_handler))
+        .route("/export", get(export_v2_handler))
         .route("/settings", get(get_settings_handler))
         .route("/ledger", get(get_ledger_handler))
         .route("/cleanings", get(get_cleanings_handler));
@@ -118,6 +120,7 @@ async fn version_handler(State(state): State<AppState>) -> Json<ApiVersion> {
             "forecast".to_string(),
             "settings".to_string(),
             "faults".to_string(),
+            "export-range".to_string(),
         ],
         read_only: state.config.server.read_only,
     })
@@ -228,6 +231,227 @@ async fn faults_handler(
     let (range_start, _) = clock::day_bounds(timezone, from);
     let (_, range_end) = clock::day_bounds(timezone, to);
     Ok(Json(state.store.fault_events(range_start, range_end).await?))
+}
+
+const MAX_RAW_EXPORT_DAYS: i64 = 31;
+
+#[derive(Deserialize)]
+struct ExportQuery {
+    date: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    format: Option<String>,
+    resolution: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    refresh: Option<bool>,
+}
+
+async fn export_v2_handler(
+    State(state): State<AppState>,
+    Query(query): Query<ExportQuery>,
+) -> Result<Response, ApiError> {
+    if query.from.is_none() && query.to.is_none() {
+        if let Some(ref date_str) = query.date {
+            api_v1::parse_date(date_str, "date")?;
+        }
+        return crate::api::export_handler(
+            State(state),
+            Query(crate::api::RangeQuery {
+                from: None,
+                to: None,
+                date: query.date,
+            }),
+        )
+        .await;
+    }
+
+    if let Some(ref format) = query.format {
+        if !format.eq_ignore_ascii_case("csv") {
+            return Err(ApiError::BadRequest(format!(
+                "unsupported export format {format:?}; only \"csv\" is supported"
+            )));
+        }
+    }
+
+    let resolution = query.resolution.as_deref().unwrap_or("day");
+    if resolution != "day" && resolution != "raw" {
+        return Err(ApiError::BadRequest(format!(
+            "unsupported resolution {resolution:?}; use \"day\" or \"raw\""
+        )));
+    }
+
+    let max_days = if resolution == "raw" {
+        MAX_RAW_EXPORT_DAYS
+    } else {
+        analytics::MAX_DAYS_PER_V2_REQUEST
+    };
+    let range = DaysQuery {
+        from: query.from.clone(),
+        to: query.to.clone(),
+    };
+    let (from, to) = api_v1::parse_day_range(&range, max_days)?;
+    let filename = format!("solax-{from}_{to}-{resolution}.csv");
+    let timezone = state.config.storage.timezone;
+
+    let body = if resolution == "day" {
+        const BATCH_DAYS: i64 = 30;
+        let stream = futures_util::stream::unfold(
+            (Some(from), true, state.clone()),
+            move |(cursor, need_header, state)| async move {
+                let start = cursor?;
+                let batch_end = (start + Duration::days(BATCH_DAYS - 1)).min(to);
+                let next_cursor = if batch_end < to {
+                    Some(batch_end + Duration::days(1))
+                } else {
+                    None
+                };
+
+                let mut chunk = String::new();
+                if need_header {
+                    chunk.push_str(
+                        "date,yield_kwh,peak_power_w,peak_at,producing_from,producing_until,\
+                         lifetime_kwh,limit_seconds,derate_count,derate_seconds,\
+                         fault_readings,fault_events,samples\n",
+                    );
+                }
+
+                let today = clock::today(timezone);
+                let summaries = match analytics::all_day_summaries(
+                    &state.store,
+                    &state.registry,
+                    start,
+                    batch_end,
+                    today,
+                )
+                .await
+                {
+                    Ok(rows) => rows,
+                    Err(err) => return Some((Err(err), (None, false, state))),
+                };
+
+                let yield_dec = state.registry.daily_yield().decimals as usize;
+                let hero_dec = state.registry.hero().decimals as usize;
+                let life_dec = state.registry.lifetime_yield().decimals as usize;
+
+                for row in summaries {
+                    let fault_events = if row.fault_readings == 0 {
+                        0
+                    } else if let Ok(date) = NaiveDate::parse_from_str(&row.date, "%Y-%m-%d") {
+                        let (d_from, d_to) = clock::day_bounds(timezone, date);
+                        match state.store.fault_events(d_from, d_to).await {
+                            Ok(ev) => ev.len(),
+                            Err(err) => return Some((Err(err), (None, false, state))),
+                        }
+                    } else {
+                        0
+                    };
+
+                    let _ = write!(chunk, "{},", row.date);
+                    if let Some(v) = row.yield_kwh {
+                        let _ = write!(chunk, "{v:.yield_dec$}");
+                    }
+                    chunk.push(',');
+                    if let Some(v) = row.peak_power_w {
+                        let _ = write!(chunk, "{v:.hero_dec$}");
+                    }
+                    chunk.push(',');
+                    if let Some(ts) = row.peak_at {
+                        chunk.push_str(&crate::api::csv_field(&crate::api::format_local_moment(
+                            ts, timezone,
+                        )));
+                    }
+                    chunk.push(',');
+                    if let Some(ts) = row.producing_from {
+                        chunk.push_str(&crate::api::csv_field(&crate::api::format_local_moment(
+                            ts, timezone,
+                        )));
+                    }
+                    chunk.push(',');
+                    if let Some(ts) = row.producing_until {
+                        chunk.push_str(&crate::api::csv_field(&crate::api::format_local_moment(
+                            ts, timezone,
+                        )));
+                    }
+                    chunk.push(',');
+                    if let Some(v) = row.lifetime_kwh {
+                        let _ = write!(chunk, "{v:.life_dec$}");
+                    }
+                    chunk.push(',');
+                    if let Some(v) = row.limit_seconds {
+                        let _ = write!(chunk, "{v}");
+                    }
+                    chunk.push(',');
+                    if let Some(v) = row.derate_count {
+                        let _ = write!(chunk, "{v}");
+                    }
+                    chunk.push(',');
+                    if let Some(v) = row.derate_seconds {
+                        let _ = write!(chunk, "{v}");
+                    }
+                    let _ = writeln!(
+                        chunk,
+                        ",{},{},{}",
+                        row.fault_readings, fault_events, row.samples
+                    );
+                }
+
+                Some((Ok::<String, anyhow::Error>(chunk), (next_cursor, false, state)))
+            },
+        );
+        Body::from_stream(stream)
+    } else {
+        let stream = futures_util::stream::unfold(
+            (Some(from), true, state.clone()),
+            move |(cursor, need_header, state)| async move {
+                if need_header {
+                    let mut header_row = String::from("date,");
+                    crate::api::append_raw_csv_header(&mut header_row, &state.registry);
+                    return Some((
+                        Ok::<String, anyhow::Error>(header_row),
+                        (cursor, false, state),
+                    ));
+                }
+                let date = cursor?;
+                let next_cursor = if date < to {
+                    Some(date + Duration::days(1))
+                } else {
+                    None
+                };
+                let (d_from, d_to) = clock::day_bounds(timezone, date);
+                let snapshots = match state.store.history(d_from, d_to).await {
+                    Ok(rows) => rows,
+                    Err(err) => return Some((Err(err), (None, false, state))),
+                };
+                let mut chunk = String::new();
+                let date_str = date.to_string();
+                for snapshot in &snapshots {
+                    chunk.push_str(&date_str);
+                    chunk.push(',');
+                    crate::api::append_snapshot_csv_row(
+                        &mut chunk,
+                        snapshot,
+                        &state.registry,
+                        timezone,
+                    );
+                }
+                Some((Ok::<String, anyhow::Error>(chunk), (next_cursor, false, state)))
+            },
+        );
+        Body::from_stream(stream)
+    };
+
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{filename}\""),
+            ),
+        ],
+        body,
+    )
+        .into_response())
 }
 
 const MAX_FORECAST_DAYS: u32 = 14;
@@ -1439,6 +1663,85 @@ longitude = 77.5946
         for bad in [
             "/api/v2/faults?from=2026-09-22&to=2026-09-20",
             "/api/v2/faults?from=2024-01-01&to=2026-09-20",
+        ] {
+            let (status, _) = get(&state, bad, Some(TOKEN)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn export_supports_single_day_and_streaming_ranges() {
+        use tower::ServiceExt;
+
+        let (_folder, state) = test_support::app_state();
+        let d1 = NaiveDate::from_ymd_opt(2026, 9, 20).unwrap();
+        let d2 = NaiveDate::from_ymd_opt(2026, 9, 21).unwrap();
+        SyntheticDay::clear(d1).insert(&state.store).await;
+        SyntheticDay::clear(d2).insert(&state.store).await;
+
+        // Single-day `?date=` behaves like v1.
+        let (status, single_body) = get(&state, "/api/v2/export?date=2026-09-20", Some(TOKEN)).await;
+        assert_eq!(status, StatusCode::OK);
+        let single_text = String::from_utf8(single_body).unwrap();
+        assert!(single_text.starts_with("timestamp,"));
+        assert_eq!(single_text.lines().count(), 170);
+
+        // Day-resolution range export across 3 days (including an empty day).
+        let req = axum::http::Request::builder()
+            .uri("/api/v2/export?from=2026-09-20&to=2026-09-22&format=csv&resolution=day")
+            .header("x-auth-token", TOKEN)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp = crate::api::router(state.clone()).oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(axum::http::header::CONTENT_DISPOSITION)
+                .and_then(|v| v.to_str().ok()),
+            Some("attachment; filename=\"solax-2026-09-20_2026-09-22-day.csv\"")
+        );
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        assert!(!bytes.starts_with(b"\xEF\xBB\xBF"), "must not have UTF-8 BOM");
+        let day_csv = String::from_utf8(bytes.to_vec()).unwrap();
+        let lines: Vec<&str> = day_csv.lines().collect();
+        assert_eq!(lines.len(), 4);
+        assert!(lines[0].starts_with("date,yield_kwh,peak_power_w,"));
+        assert!(lines[1].starts_with("2026-09-20,"));
+        assert!(lines[2].starts_with("2026-09-21,"));
+        assert!(lines[3].ends_with(",0,0,0"), "empty day row: {}", lines[3]);
+
+        // Raw-resolution range export adds leading `date` column.
+        let req_raw = axum::http::Request::builder()
+            .uri("/api/v2/export?from=2026-09-20&to=2026-09-21&resolution=raw&refresh=true")
+            .header("x-auth-token", TOKEN)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp_raw = crate::api::router(state.clone()).oneshot(req_raw).await.unwrap();
+        assert_eq!(resp_raw.status(), StatusCode::OK);
+        assert_eq!(
+            resp_raw
+                .headers()
+                .get(axum::http::header::CONTENT_DISPOSITION)
+                .and_then(|v| v.to_str().ok()),
+            Some("attachment; filename=\"solax-2026-09-20_2026-09-21-raw.csv\"")
+        );
+        let raw_bytes = axum::body::to_bytes(resp_raw.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let raw_csv = String::from_utf8(raw_bytes.to_vec()).unwrap();
+        let raw_lines: Vec<&str> = raw_csv.lines().collect();
+        assert!(raw_lines[0].starts_with("date,timestamp,"));
+        assert_eq!(raw_lines.len(), 1 + 169 * 2);
+        assert!(raw_lines[1].starts_with("2026-09-20,"));
+        assert!(raw_lines[170].starts_with("2026-09-21,"));
+
+        // Invalid queries return 400: raw > 31 days, reversed range, bad format/resolution.
+        for bad in [
+            "/api/v2/export?from=2026-08-01&to=2026-09-15&resolution=raw",
+            "/api/v2/export?from=2026-09-21&to=2026-09-20&resolution=day",
+            "/api/v2/export?from=2026-09-20&to=2026-09-21&format=xlsx",
+            "/api/v2/export?from=2026-09-20&to=2026-09-21&resolution=hour",
+            "/api/v2/export?from=2026-09-20",
         ] {
             let (status, _) = get(&state, bad, Some(TOKEN)).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");

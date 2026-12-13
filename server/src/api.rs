@@ -242,9 +242,9 @@ pub(crate) fn error_codes(raw: &str) -> Vec<String> {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct RangeQuery {
-    from: Option<i64>,
-    to: Option<i64>,
-    date: Option<String>,
+    pub(crate) from: Option<i64>,
+    pub(crate) to: Option<i64>,
+    pub(crate) date: Option<String>,
 }
 
 impl RangeQuery {
@@ -267,12 +267,67 @@ impl RangeQuery {
 /// Quote a CSV field when it carries a comma, a quote or a newline. A fault
 /// row lists several codes in one cell, so this is load bearing rather than
 /// precautionary.
-fn csv_field(value: &str) -> String {
+pub(crate) fn csv_field(value: &str) -> String {
     if value.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {
         value.to_string()
     }
+}
+
+pub(crate) fn format_local_moment(ts: i64, timezone: Tz) -> String {
+    chrono::DateTime::from_timestamp(ts, 0)
+        .map(|utc| utc.with_timezone(&timezone))
+        .map(|local| local.format("%Y-%m-%d %H:%M:%S %Z").to_string())
+        .unwrap_or_default()
+}
+
+pub(crate) fn append_raw_csv_header(out: &mut String, registry: &Registry) {
+    out.push_str("timestamp");
+    for metric in registry.metrics() {
+        out.push(',');
+        out.push_str(&metric.key);
+    }
+    // Faults sit outside Data, so they need columns of their own. Both the
+    // numbers and their names go out: the numbers survive a rename here, the
+    // names are what a reader can act on.
+    out.push_str(",error_codes,error_names\n");
+}
+
+pub(crate) fn append_snapshot_csv_row(
+    out: &mut String,
+    snapshot: &crate::db::Snapshot,
+    registry: &Registry,
+    timezone: Tz,
+) {
+    let moment = format_local_moment(snapshot.ts, timezone);
+    out.push_str(&csv_field(&moment));
+    for metric in registry.metrics() {
+        out.push(',');
+        if let Some(&raw) = snapshot.raw.get(&metric.key) {
+            if registry.is_run_mode(metric) {
+                out.push_str(&csv_field(&run_mode_label(raw)));
+            } else {
+                out.push_str(&format!(
+                    "{:.*}",
+                    metric.decimals as usize,
+                    metric.scaled(raw)
+                ));
+            }
+        }
+    }
+
+    let codes = snapshot
+        .error
+        .as_deref()
+        .map(error_codes)
+        .unwrap_or_default();
+    let names: Vec<String> = codes.iter().map(|code| fault_code_label(code)).collect();
+    out.push(',');
+    out.push_str(&csv_field(&codes.join(",")));
+    out.push(',');
+    out.push_str(&csv_field(&names.join(", ")));
+    out.push('\n');
 }
 
 pub(crate) async fn export_handler(
@@ -282,48 +337,10 @@ pub(crate) async fn export_handler(
     let (from, to) = range.resolve(state.config.storage.timezone);
     let snapshots = state.store.history(from, to).await?;
 
-    let mut out = String::from("timestamp");
-    for metric in state.registry.metrics() {
-        out.push(',');
-        out.push_str(&metric.key);
-    }
-    // Faults sit outside Data, so they need columns of their own. Both the
-    // numbers and their names go out: the numbers survive a rename here, the
-    // names are what a reader can act on.
-    out.push_str(",error_codes,error_names\n");
-
+    let mut out = String::new();
+    append_raw_csv_header(&mut out, &state.registry);
     for snapshot in &snapshots {
-        let moment = chrono::DateTime::from_timestamp(snapshot.ts, 0)
-            .map(|utc| utc.with_timezone(&state.config.storage.timezone))
-            .map(|local| local.format("%Y-%m-%d %H:%M:%S %Z").to_string())
-            .unwrap_or_default();
-        out.push_str(&csv_field(&moment));
-        for metric in state.registry.metrics() {
-            out.push(',');
-            if let Some(&raw) = snapshot.raw.get(&metric.key) {
-                if state.registry.is_run_mode(metric) {
-                    out.push_str(&csv_field(&run_mode_label(raw)));
-                } else {
-                    out.push_str(&format!(
-                        "{:.*}",
-                        metric.decimals as usize,
-                        metric.scaled(raw)
-                    ));
-                }
-            }
-        }
-
-        let codes = snapshot
-            .error
-            .as_deref()
-            .map(error_codes)
-            .unwrap_or_default();
-        let names: Vec<String> = codes.iter().map(|code| fault_code_label(code)).collect();
-        out.push(',');
-        out.push_str(&csv_field(&codes.join(",")));
-        out.push(',');
-        out.push_str(&csv_field(&names.join(", ")));
-        out.push('\n');
+        append_snapshot_csv_row(&mut out, snapshot, &state.registry, state.config.storage.timezone);
     }
 
     Ok((
