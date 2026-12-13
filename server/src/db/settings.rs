@@ -186,14 +186,8 @@ pub fn seed_if_empty(connection: &Connection, config: &Config, timezone: Tz) -> 
         "INSERT INTO system_settings (
             id, rating_w, array_kw, limit_source, system_cost, commissioned_on, snooze_until,
             inverter_serial, max_output_kw, derated_output_kw, poll_interval_seconds
-         ) VALUES (1, NULL, NULL, NULL, 185000.0, ?1, NULL, ?2, ?3, ?4, ?5)",
-        params![
-            config.site.commissioned_on,
-            Some(&config.inverter.inverter_serial),
-            Some(config.inverter.max_output_kw),
-            Some(config.inverter.derated_output_kw),
-            Some(config.inverter.poll_interval.as_secs() as i64),
-        ],
+         ) VALUES (1, NULL, NULL, NULL, 185000.0, ?1, NULL, NULL, NULL, NULL, NULL)",
+        params![config.site.commissioned_on],
     )?;
     connection.execute(
         "INSERT INTO tariff_settings (
@@ -227,14 +221,10 @@ pub fn load_effective_config(connection: &Connection, base: &Config) -> Result<E
         Option<f64>,
         Option<String>,
         Option<String>,
-        Option<String>,
         Option<f64>,
-        Option<f64>,
-        Option<i64>,
     )> = connection
         .query_row(
-            "SELECT rating_w, array_kw, limit_source, commissioned_on, inverter_serial,
-                    max_output_kw, derated_output_kw, poll_interval_seconds
+            "SELECT rating_w, array_kw, limit_source, commissioned_on, max_output_kw
              FROM system_settings WHERE id = 1",
             [],
             |row| {
@@ -244,9 +234,6 @@ pub fn load_effective_config(connection: &Connection, base: &Config) -> Result<E
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                    row.get(7)?,
                 ))
             },
         )
@@ -277,16 +264,8 @@ pub fn load_effective_config(connection: &Connection, base: &Config) -> Result<E
         )
         .optional()?;
 
-    let (
-        rating_w,
-        array_kw,
-        limit_source,
-        commissioned_on,
-        serial,
-        max_out,
-        derated_out,
-        poll_secs,
-    ) = sys.unwrap_or((None, None, None, None, None, None, None, None));
+    let (rating_w, array_kw, limit_source, commissioned_on, max_out) =
+        sys.unwrap_or((None, None, None, None, None));
 
     let rating_kw = rating_w.map(|w| w / 1000.0).unwrap_or(base.inverter.rating_kw);
     let panel_kwp = array_kw.or(base.site.panel_kwp);
@@ -296,9 +275,15 @@ pub fn load_effective_config(connection: &Connection, base: &Config) -> Result<E
         Some("rating") => rating_kw,
         _ => base_max,
     };
-    let derated_output_kw = derated_out
-        .filter(|&d| d > 0.0 && d < max_output_kw)
-        .unwrap_or((0.75 * max_output_kw * 1000.0).round() / 1000.0);
+    let derated_output_kw = if max_out.is_none()
+        && limit_source.is_none()
+        && base.inverter.derated_output_kw > 0.0
+        && base.inverter.derated_output_kw < max_output_kw
+    {
+        base.inverter.derated_output_kw
+    } else {
+        (0.75 * max_output_kw * 1000.0).round() / 1000.0
+    };
     let (lat, lon) = loc.unwrap_or((None, None));
 
     Ok(EffectiveConfig {
@@ -311,11 +296,8 @@ pub fn load_effective_config(connection: &Connection, base: &Config) -> Result<E
         co2_kg_per_kwh: co2.unwrap_or(base.site.co2_kg_per_kwh),
         commissioned_on: commissioned_on.or_else(|| base.site.commissioned_on.clone()),
         provider_name: provider_name.or_else(|| base.site.provider_name.clone()),
-        inverter_serial: serial.unwrap_or_else(|| base.inverter.inverter_serial.clone()),
-        poll_interval_seconds: poll_secs
-            .filter(|&s| s > 0)
-            .map(|s| s as u64)
-            .unwrap_or_else(|| base.inverter.poll_interval.as_secs()),
+        inverter_serial: base.inverter.inverter_serial.clone(),
+        poll_interval_seconds: base.inverter.poll_interval.as_secs(),
     })
 }
 
@@ -427,15 +409,16 @@ pub fn load_settings_state(connection: &Connection, base: &Config) -> Result<Set
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
 
-    let (rating_w, array_kw, limit_source_raw, system_cost, commissioned, snooze_until): (
+    let (rating_w, array_kw, limit_source_raw, system_cost, commissioned, snooze_until, max_output_kw): (
         Option<f64>,
         Option<f64>,
         Option<String>,
         f64,
         Option<String>,
         Option<String>,
+        Option<f64>,
     ) = connection.query_row(
-        "SELECT rating_w, array_kw, limit_source, system_cost, commissioned_on, snooze_until
+        "SELECT rating_w, array_kw, limit_source, system_cost, commissioned_on, snooze_until, max_output_kw
          FROM system_settings WHERE id = 1",
         [],
         |row| {
@@ -446,11 +429,13 @@ pub fn load_settings_state(connection: &Connection, base: &Config) -> Result<Set
                 row.get(3)?,
                 row.get(4)?,
                 row.get(5)?,
+                row.get(6)?,
             ))
         },
     )?;
 
     let (
+        provider_name,
         tariff_type_raw,
         flat_rate,
         cycle_months,
@@ -462,6 +447,7 @@ pub fn load_settings_state(connection: &Connection, base: &Config) -> Result<Set
         domestic_share,
         gst,
     ): (
+        Option<String>,
         String,
         f64,
         u8,
@@ -473,7 +459,7 @@ pub fn load_settings_state(connection: &Connection, base: &Config) -> Result<Set
         f64,
         f64,
     ) = connection.query_row(
-        "SELECT tariff_type, flat_rate, cycle_months, cycle_start, banked0, capacity_kw,
+        "SELECT provider_name, tariff_type, flat_rate, cycle_months, cycle_start, banked0, capacity_kw,
                 cuf, network_rate, domestic_share, gst
          FROM tariff_settings WHERE id = 1",
         [],
@@ -489,6 +475,7 @@ pub fn load_settings_state(connection: &Connection, base: &Config) -> Result<Set
                 row.get(7)?,
                 row.get(8)?,
                 row.get(9)?,
+                row.get(10)?,
             ))
         },
     )?;
@@ -558,6 +545,9 @@ pub fn load_settings_state(connection: &Connection, base: &Config) -> Result<Set
         },
         ledger,
         cleanings,
+        provider_name,
+        max_output_kw: max_output_kw
+            .or_else(|| (!base.inverter.limit_is_the_rating).then_some(base.inverter.max_output_kw)),
     })
 }
 
@@ -680,74 +670,188 @@ fn check_slabs(errors: &mut Vec<ValidationError>, slabs: &[Slab]) {
     }
 }
 
+fn check_system_common(
+    errors: &mut Vec<ValidationError>,
+    rating_w: Option<f64>,
+    array_kw: Option<f64>,
+    commissioned: Option<&str>,
+    cleaned: Option<&str>,
+    snooze_until: Option<&str>,
+    today: NaiveDate,
+) {
+    if let Some(v) = rating_w {
+        check_range(errors, "ratingW", v, 1.0, 1e6, "Inverter rating");
+    }
+    if let Some(v) = array_kw {
+        check_range(errors, "arrayKw", v, 0.1, 10_000.0, "Array size");
+    }
+    if let Some(d) = commissioned {
+        check_date(errors, "commissioned", d, Some(today));
+    }
+    if let Some(d) = cleaned {
+        check_date(errors, "cleaned", d, Some(today));
+    }
+    if let Some(d) = snooze_until {
+        check_date(errors, "snoozeUntil", d, None);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_tariff_common(
+    errors: &mut Vec<ValidationError>,
+    tariff: TariffKind,
+    flat_rate: f64,
+    slabs: &[Slab],
+    cycle_months: u8,
+    cycle_start: &str,
+    banked0: f64,
+    capacity_kw: Option<f64>,
+    cuf: f64,
+    network_rate: f64,
+    domestic_share: f64,
+    gst: f64,
+) {
+    check_range(errors, "flatRate", flat_rate, 0.0, 1000.0, "Flat rate");
+    if cycle_months != 1 && cycle_months != 2 {
+        errors.push(ValidationError {
+            field: "cycleMonths".into(),
+            message: "Billing cycle length must be 1 or 2 months.".into(),
+        });
+    }
+    check_date(errors, "cycleStart", cycle_start, None);
+    check_range(errors, "banked0", banked0, 0.0, 1e7, "Banked units");
+    if let Some(v) = capacity_kw {
+        check_range(errors, "capacityKw", v, 0.1, 10_000.0, "Plant capacity");
+    }
+    check_range(errors, "cuf", cuf, 0.01, 1.0, "CUF");
+    check_range(errors, "networkRate", network_rate, 0.0, 1000.0, "Network charge rate");
+    check_range(errors, "domesticShare", domestic_share, 0.0, 1.0, "Domestic share");
+    check_range(errors, "gst", gst, 0.0, 1.0, "GST");
+    if tariff == TariffKind::Slabs {
+        check_slabs(errors, slabs);
+    }
+}
+
+fn check_impact_common(
+    errors: &mut Vec<ValidationError>,
+    grid_kg_per_kwh: f64,
+    tree_kg_per_year: f64,
+    car_kg_per_km: f64,
+) {
+    check_range(errors, "gridKgPerKwh", grid_kg_per_kwh, 0.001, 10.0, "Grid emissions");
+    check_range(errors, "treeKgPerYear", tree_kg_per_year, 0.1, 10_000.0, "Tree absorption");
+    check_range(errors, "carKgPerKm", car_kg_per_km, 0.001, 10.0, "Car emissions");
+}
+
+fn check_finite(errors: &mut Vec<ValidationError>, field: &str, value: f64, label: &str) {
+    if !value.is_finite() {
+        errors.push(ValidationError {
+            field: field.into(),
+            message: format!("{label} must be a finite number."),
+        });
+    }
+}
+
+fn check_closed_cycle(errors: &mut Vec<ValidationError>, cycle: &ClosedCycle) {
+    let before = errors.len();
+    check_date(errors, "closed.start", &cycle.start, None);
+    check_date(errors, "closed.end", &cycle.end, None);
+    if errors.len() == before && cycle.start > cycle.end {
+        errors.push(ValidationError {
+            field: "closed.end".into(),
+            message: "Closed cycle end date cannot be before start date.".into(),
+        });
+    }
+    if cycle.days < 0 {
+        errors.push(ValidationError {
+            field: "closed.days".into(),
+            message: "Closed cycle days cannot be negative.".into(),
+        });
+    }
+    if !validate_stamp(&cycle.base_at) {
+        errors.push(ValidationError {
+            field: "closed.baseAt".into(),
+            message: "Closed cycle baseAt must be YYYY-MM-DDTHH:MM.".into(),
+        });
+    }
+    check_range(errors, "closed.imp0", cycle.imp0, 0.0, 1e9, "Initial import");
+    check_range(errors, "closed.exp0", cycle.exp0, 0.0, 1e9, "Initial export");
+    check_range(errors, "closed.bankedIn", cycle.banked_in, 0.0, 1e7, "Banked in");
+    check_range(errors, "closed.bankedOut", cycle.banked_out, 0.0, 1e7, "Banked out");
+    check_range(errors, "closed.solar", cycle.solar, 0.0, 1e8, "Cycle solar");
+    check_range(errors, "closed.network", cycle.network, 0.0, 1e8, "Network charge");
+    check_finite(errors, "closed.used", cycle.used, "Cycle usage");
+    check_finite(errors, "closed.gross", cycle.gross, "Gross savings");
+    check_finite(errors, "closed.saved", cycle.saved, "Net savings");
+    if let Some(eff) = cycle.eff {
+        check_finite(errors, "closed.eff", eff, "Effective rate");
+    }
+}
+
 pub fn validate_site_settings(site: &SiteSettings, today: NaiveDate) -> Vec<ValidationError> {
     let mut errors = Vec::new();
-    if let Some(v) = site.rating_w {
-        check_range(&mut errors, "ratingW", v, 1.0, 1e6, "Inverter rating");
-    }
-    if let Some(v) = site.array_kw {
-        check_range(&mut errors, "arrayKw", v, 0.1, 10_000.0, "Array size");
-    }
-    if let Some(ref d) = site.commissioned {
-        check_date(&mut errors, "commissioned", d, Some(today));
-    }
-    if let Some(ref d) = site.cleaned {
-        check_date(&mut errors, "cleaned", d, Some(today));
-    }
-    if let Some(ref d) = site.snooze_until {
-        check_date(&mut errors, "snoozeUntil", d, None);
-    }
+    check_system_common(
+        &mut errors,
+        site.rating_w,
+        site.array_kw,
+        site.commissioned.as_deref(),
+        site.cleaned.as_deref(),
+        site.snooze_until.as_deref(),
+        today,
+    );
     check_coords(&mut errors, site.lat, site.lon);
     errors
 }
 
 pub fn validate_savings_settings(s: &SavingsSettings) -> Vec<ValidationError> {
     let mut errors = Vec::new();
-    check_range(&mut errors, "flatRate", s.flat_rate, 0.0, 1000.0, "Flat rate");
-    if s.cycle_months != 1 && s.cycle_months != 2 {
-        errors.push(ValidationError {
-            field: "cycleMonths".into(),
-            message: "Billing cycle length must be 1 or 2 months.".into(),
-        });
-    }
-    check_date(&mut errors, "cycleStart", &s.cycle_start, None);
-    check_range(&mut errors, "banked0", s.banked0, 0.0, 1e7, "Banked units");
-    check_range(&mut errors, "capacityKw", s.capacity_kw, 0.1, 10_000.0, "Plant capacity");
-    check_range(&mut errors, "cuf", s.cuf, 0.01, 1.0, "CUF");
-    check_range(&mut errors, "networkRate", s.network_rate, 0.0, 1000.0, "Network charge rate");
-    check_range(&mut errors, "domesticShare", s.domestic_share, 0.0, 1.0, "Domestic share");
-    check_range(&mut errors, "gst", s.gst, 0.0, 1.0, "GST");
+    check_tariff_common(
+        &mut errors,
+        s.tariff,
+        s.flat_rate,
+        &s.slabs,
+        s.cycle_months,
+        &s.cycle_start,
+        s.banked0,
+        Some(s.capacity_kw),
+        s.cuf,
+        s.network_rate,
+        s.domestic_share,
+        s.gst,
+    );
     check_range(&mut errors, "systemCost", s.system_cost, 1.0, 1e9, "System cost");
-    check_range(&mut errors, "gridKgPerKwh", s.grid_kg_per_kwh, 0.001, 10.0, "Grid emissions");
-    check_range(&mut errors, "treeKgPerYear", s.tree_kg_per_year, 0.1, 10_000.0, "Tree absorption");
-    check_range(&mut errors, "carKgPerKm", s.car_kg_per_km, 0.001, 10.0, "Car emissions");
-    if s.tariff == TariffKind::Slabs {
-        check_slabs(&mut errors, &s.slabs);
-    }
+    check_impact_common(&mut errors, s.grid_kg_per_kwh, s.tree_kg_per_year, s.car_kg_per_km);
     errors
 }
 
-fn validate_system_page(s: &SystemPageSettings, today: NaiveDate) -> Vec<ValidationError> {
+fn validate_system_page(
+    s: &SystemPageSettings,
+    base: &Config,
+    today: NaiveDate,
+) -> Vec<ValidationError> {
     let mut errors = Vec::new();
-    if let Some(v) = s.rating_w {
-        check_range(&mut errors, "ratingW", v, 1.0, 1e6, "Inverter rating");
-    }
-    if let Some(v) = s.array_kw {
-        check_range(&mut errors, "arrayKw", v, 0.1, 10_000.0, "Array size");
-    }
+    check_system_common(
+        &mut errors,
+        s.rating_w,
+        s.array_kw,
+        s.commissioned.as_deref(),
+        s.cleaned.as_deref(),
+        s.snooze_until.as_deref(),
+        today,
+    );
     if let Some(v) = s.max_output_kw {
         check_range(&mut errors, "maxOutputKw", v, 0.001, 1000.0, "Max output");
+        let eff_rating_kw = s.rating_w.map(|w| w / 1000.0).unwrap_or(base.inverter.rating_kw);
+        if v.is_finite() && v < eff_rating_kw {
+            errors.push(ValidationError {
+                field: "maxOutputKw".into(),
+                message: format!(
+                    "Max output ({v:.2} kW) cannot be below inverter rating ({eff_rating_kw:.2} kW)."
+                ),
+            });
+        }
     }
     check_range(&mut errors, "systemCost", s.system_cost, 1.0, 1e9, "System cost");
-    if let Some(ref d) = s.commissioned {
-        check_date(&mut errors, "commissioned", d, Some(today));
-    }
-    if let Some(ref d) = s.cleaned {
-        check_date(&mut errors, "cleaned", d, Some(today));
-    }
-    if let Some(ref d) = s.snooze_until {
-        check_date(&mut errors, "snoozeUntil", d, None);
-    }
     errors
 }
 
@@ -761,33 +865,26 @@ fn validate_tariff_page(t: &TariffPageSettings) -> Vec<ValidationError> {
             });
         }
     }
-    check_range(&mut errors, "flatRate", t.flat_rate, 0.0, 1000.0, "Flat rate");
-    if t.cycle_months != 1 && t.cycle_months != 2 {
-        errors.push(ValidationError {
-            field: "cycleMonths".into(),
-            message: "Billing cycle length must be 1 or 2 months.".into(),
-        });
-    }
-    check_date(&mut errors, "cycleStart", &t.cycle_start, None);
-    check_range(&mut errors, "banked0", t.banked0, 0.0, 1e7, "Banked units");
-    if let Some(v) = t.capacity_kw {
-        check_range(&mut errors, "capacityKw", v, 0.1, 10_000.0, "Plant capacity");
-    }
-    check_range(&mut errors, "cuf", t.cuf, 0.01, 1.0, "CUF");
-    check_range(&mut errors, "networkRate", t.network_rate, 0.0, 1000.0, "Network charge rate");
-    check_range(&mut errors, "domesticShare", t.domestic_share, 0.0, 1.0, "Domestic share");
-    check_range(&mut errors, "gst", t.gst, 0.0, 1.0, "GST");
-    if t.tariff == TariffKind::Slabs {
-        check_slabs(&mut errors, &t.slabs);
-    }
+    check_tariff_common(
+        &mut errors,
+        t.tariff,
+        t.flat_rate,
+        &t.slabs,
+        t.cycle_months,
+        &t.cycle_start,
+        t.banked0,
+        t.capacity_kw,
+        t.cuf,
+        t.network_rate,
+        t.domestic_share,
+        t.gst,
+    );
     errors
 }
 
 fn validate_impact_page(i: &ImpactPageSettings) -> Vec<ValidationError> {
     let mut errors = Vec::new();
-    check_range(&mut errors, "gridKgPerKwh", i.grid_kg_per_kwh, 0.001, 10.0, "Grid emissions");
-    check_range(&mut errors, "treeKgPerYear", i.tree_kg_per_year, 0.1, 10_000.0, "Tree absorption");
-    check_range(&mut errors, "carKgPerKm", i.car_kg_per_km, 0.001, 10.0, "Car emissions");
+    check_impact_common(&mut errors, i.grid_kg_per_kwh, i.tree_kg_per_year, i.car_kg_per_km);
     errors
 }
 
@@ -893,13 +990,54 @@ fn seed_cleaning_if_given(tx: &Connection, cleaned: Option<&str>) -> rusqlite::R
 
 // ---- Transactional updates -----------------------------------------------
 
+#[derive(Debug)]
+pub struct SettingsCommit {
+    pub state: SettingsState,
+    pub effective: EffectiveConfig,
+    pub next_base: Option<std::sync::Arc<Config>>,
+    pub rendered_config: Option<String>,
+}
+
+fn finish_settings_tx(
+    tx: rusqlite::Transaction<'_>,
+    config_sync: Option<(&std::path::Path, &crate::config::ConfigPatch)>,
+) -> Result<(Option<std::sync::Arc<Config>>, Option<String>), SettingsError> {
+    let (next_base, rendered) = match config_sync {
+        Some((path, patch)) => {
+            let (parsed, text) = crate::config::render_overrides(path, patch)
+                .map_err(SettingsError::Internal)?;
+            (Some(std::sync::Arc::new(parsed)), Some(text))
+        }
+        None => (None, None),
+    };
+    bump_etag(&tx)?;
+    tx.commit()?;
+    Ok((next_base, rendered))
+}
+
+fn load_committed(
+    connection: &Connection,
+    base: &Config,
+    next_base: Option<std::sync::Arc<Config>>,
+    rendered_config: Option<String>,
+) -> Result<SettingsCommit, SettingsError> {
+    let effective_base = next_base.as_deref().unwrap_or(base);
+    Ok(SettingsCommit {
+        state: load_settings_state(connection, effective_base)?,
+        effective: load_effective_config(connection, effective_base)?,
+        next_base,
+        rendered_config,
+    })
+}
+
 pub fn update_site(
     connection: &mut Connection,
     base: &Config,
     expected_etag: u64,
     site: SiteSettings,
     today: NaiveDate,
-) -> Result<SettingsState, SettingsError> {
+    config_sync: Option<(&std::path::Path, &crate::config::ConfigPatch)>,
+) -> Result<SettingsCommit, SettingsError> {
     let errors = validate_site_settings(&site, today);
     if !errors.is_empty() {
         return Err(SettingsError::Validation(errors));
@@ -925,9 +1063,8 @@ pub fn update_site(
         params![site.lat, site.lon],
     )?;
     seed_cleaning_if_given(&tx, site.cleaned.as_deref())?;
-    bump_etag(&tx)?;
-    tx.commit()?;
-    Ok(load_settings_state(connection, base)?)
+    let (next_base, rendered) = finish_settings_tx(tx, config_sync)?;
+    load_committed(connection, base, next_base, rendered)
 }
 
 pub fn update_savings(
@@ -935,7 +1072,8 @@ pub fn update_savings(
     base: &Config,
     expected_etag: u64,
     savings: SavingsSettings,
-) -> Result<SettingsState, SettingsError> {
+    config_sync: Option<(&std::path::Path, &crate::config::ConfigPatch)>,
+) -> Result<SettingsCommit, SettingsError> {
     let errors = validate_savings_settings(&savings);
     if !errors.is_empty() {
         return Err(SettingsError::Validation(errors));
@@ -1001,9 +1139,8 @@ pub fn update_savings(
             savings.car_kg_per_km,
         ],
     )?;
-    bump_etag(&tx)?;
-    tx.commit()?;
-    Ok(load_settings_state(connection, base)?)
+    let (next_base, rendered) = finish_settings_tx(tx, config_sync)?;
+    load_committed(connection, base, next_base, rendered)
 }
 
 pub fn update_system_page(
@@ -1012,8 +1149,9 @@ pub fn update_system_page(
     expected_etag: u64,
     page: SystemPageSettings,
     today: NaiveDate,
-) -> Result<SettingsState, SettingsError> {
-    let errors = validate_system_page(&page, today);
+    config_sync: Option<(&std::path::Path, &crate::config::ConfigPatch)>,
+) -> Result<SettingsCommit, SettingsError> {
+    let errors = validate_system_page(&page, base, today);
     if !errors.is_empty() {
         return Err(SettingsError::Validation(errors));
     }
@@ -1023,8 +1161,7 @@ pub fn update_system_page(
     tx.execute(
         "UPDATE system_settings
          SET rating_w = ?1, array_kw = ?2, limit_source = ?3, system_cost = ?4,
-             commissioned_on = ?5, snooze_until = ?6,
-             max_output_kw = COALESCE(?7, max_output_kw)
+             commissioned_on = ?5, snooze_until = ?6, max_output_kw = ?7
          WHERE id = 1",
         params![
             page.rating_w,
@@ -1037,9 +1174,8 @@ pub fn update_system_page(
         ],
     )?;
     seed_cleaning_if_given(&tx, page.cleaned.as_deref())?;
-    bump_etag(&tx)?;
-    tx.commit()?;
-    Ok(load_settings_state(connection, base)?)
+    let (next_base, rendered) = finish_settings_tx(tx, config_sync)?;
+    load_committed(connection, base, next_base, rendered)
 }
 
 pub fn update_tariff_page(
@@ -1047,7 +1183,8 @@ pub fn update_tariff_page(
     base: &Config,
     expected_etag: u64,
     page: TariffPageSettings,
-) -> Result<SettingsState, SettingsError> {
+    config_sync: Option<(&std::path::Path, &crate::config::ConfigPatch)>,
+) -> Result<SettingsCommit, SettingsError> {
     let errors = validate_tariff_page(&page);
     if !errors.is_empty() {
         return Err(SettingsError::Validation(errors));
@@ -1057,7 +1194,7 @@ pub fn update_tariff_page(
 
     tx.execute(
         "UPDATE tariff_settings
-         SET provider_name = COALESCE(?1, provider_name),
+         SET provider_name = ?1,
              tariff_type = ?2, flat_rate = ?3, cycle_months = ?4, cycle_start = ?5,
              banked0 = ?6, capacity_kw = ?7, cuf = ?8, network_rate = ?9,
              domestic_share = ?10, gst = ?11
@@ -1085,9 +1222,8 @@ pub fn update_tariff_page(
             )?;
         }
     }
-    bump_etag(&tx)?;
-    tx.commit()?;
-    Ok(load_settings_state(connection, base)?)
+    let (next_base, rendered) = finish_settings_tx(tx, config_sync)?;
+    load_committed(connection, base, next_base, rendered)
 }
 
 pub fn update_impact_page(
@@ -1095,7 +1231,8 @@ pub fn update_impact_page(
     base: &Config,
     expected_etag: u64,
     page: ImpactPageSettings,
-) -> Result<SettingsState, SettingsError> {
+    config_sync: Option<(&std::path::Path, &crate::config::ConfigPatch)>,
+) -> Result<SettingsCommit, SettingsError> {
     let errors = validate_impact_page(&page);
     if !errors.is_empty() {
         return Err(SettingsError::Validation(errors));
@@ -1109,9 +1246,8 @@ pub fn update_impact_page(
          WHERE id = 1",
         params![page.grid_kg_per_kwh, page.tree_kg_per_year, page.car_kg_per_km],
     )?;
-    bump_etag(&tx)?;
-    tx.commit()?;
-    Ok(load_settings_state(connection, base)?)
+    let (next_base, rendered) = finish_settings_tx(tx, config_sync)?;
+    load_committed(connection, base, next_base, rendered)
 }
 
 pub fn update_location_page(
@@ -1119,7 +1255,8 @@ pub fn update_location_page(
     base: &Config,
     expected_etag: u64,
     page: LocationPageSettings,
-) -> Result<SettingsState, SettingsError> {
+    config_sync: Option<(&std::path::Path, &crate::config::ConfigPatch)>,
+) -> Result<SettingsCommit, SettingsError> {
     let mut errors = Vec::new();
     check_coords(&mut errors, page.lat, page.lon);
     if !errors.is_empty() {
@@ -1132,15 +1269,16 @@ pub fn update_location_page(
         "UPDATE location_settings SET latitude = ?1, longitude = ?2 WHERE id = 1",
         params![page.lat, page.lon],
     )?;
-    bump_etag(&tx)?;
-    tx.commit()?;
-    Ok(load_settings_state(connection, base)?)
+    let (next_base, rendered) = finish_settings_tx(tx, config_sync)?;
+    load_committed(connection, base, next_base, rendered)
 }
 
 pub fn replace_ledger(
     connection: &mut Connection,
+    base: &Config,
+    expected_etag: u64,
     ledger: LedgerData,
-) -> Result<LedgerData, SettingsError> {
+) -> Result<SettingsState, SettingsError> {
     let mut sorted = ledger.readings.clone();
     sorted.sort_by(|a, b| a.at.cmp(&b.at));
     let mut errors = Vec::new();
@@ -1153,21 +1291,22 @@ pub fn replace_ledger(
         }
         acc.push(r.clone());
     }
+    let mut cycle_starts = std::collections::HashSet::new();
     for cycle in &ledger.closed {
-        check_date(&mut errors, "closed.start", &cycle.start, None);
-        check_date(&mut errors, "closed.end", &cycle.end, None);
-        if !validate_stamp(&cycle.base_at) {
+        if !cycle_starts.insert(cycle.start.as_str()) {
             errors.push(ValidationError {
-                field: "closed.baseAt".into(),
-                message: "Closed cycle baseAt must be YYYY-MM-DDTHH:MM.".into(),
+                field: "closed.start".into(),
+                message: format!("Duplicate closed cycle start date {}.", cycle.start),
             });
         }
+        check_closed_cycle(&mut errors, cycle);
     }
     if !errors.is_empty() {
         return Err(SettingsError::Validation(errors));
     }
 
     let tx = connection.transaction()?;
+    check_etag(&tx, base, expected_etag)?;
     tx.execute("DELETE FROM meter_readings", [])?;
     for r in &sorted {
         tx.execute(
@@ -1197,7 +1336,7 @@ pub fn replace_ledger(
     }
     bump_etag(&tx)?;
     tx.commit()?;
-    Ok(load_ledger(connection)?)
+    Ok(load_settings_state(connection, base)?)
 }
 
 pub fn add_reading(
@@ -1235,18 +1374,19 @@ pub fn delete_reading(connection: &mut Connection, at: &str) -> Result<LedgerDat
 pub fn close_cycle(
     connection: &mut Connection,
     base: &Config,
+    expected_etag: u64,
     req: CloseCycleRequest,
 ) -> Result<SettingsState, SettingsError> {
     let tx = connection.transaction()?;
+    check_etag(&tx, base, expected_etag)?;
     let current = load_ledger(&tx)?;
 
     let mut errors = Vec::new();
-    check_date(&mut errors, "closed.start", &req.closed.start, None);
-    check_date(&mut errors, "closed.end", &req.closed.end, None);
-    if !validate_stamp(&req.closed.base_at) {
+    check_closed_cycle(&mut errors, &req.closed);
+    if current.closed.iter().any(|c| c.start == req.closed.start) {
         errors.push(ValidationError {
-            field: "closed.baseAt".into(),
-            message: "baseAt must be YYYY-MM-DDTHH:MM.".into(),
+            field: "closed.start".into(),
+            message: format!("A closed cycle starting on {} already exists.", req.closed.start),
         });
     }
     if let Some(ref start) = req.next_cycle_start {
@@ -1258,14 +1398,15 @@ pub fn close_cycle(
 
     let mut readings = current.readings;
     let final_errs = check_reading_against_neighbours(&readings, &req.final_reading);
+    let final_ok = final_errs.is_empty();
     errors.extend(final_errs);
-    if errors.is_empty() {
-        readings.push(req.final_reading.clone());
-        readings.sort_by(|a, b| a.at.cmp(&b.at));
-        if let Some(ref next_reading) = req.next {
-            let next_errs = check_reading_against_neighbours(&readings, next_reading);
-            errors.extend(next_errs);
+    if let Some(ref next_reading) = req.next {
+        if final_ok {
+            readings.push(req.final_reading.clone());
+            readings.sort_by(|a, b| a.at.cmp(&b.at));
         }
+        let next_errs = check_reading_against_neighbours(&readings, next_reading);
+        errors.extend(next_errs);
     }
     if !errors.is_empty() {
         return Err(SettingsError::Validation(errors));
@@ -1283,7 +1424,7 @@ pub fn close_cycle(
     }
     let c = &req.closed;
     tx.execute(
-        "INSERT OR REPLACE INTO closed_cycles (
+        "INSERT INTO closed_cycles (
             start, end, days, base_at, imp0, exp0, banked_in, banked_out,
             solar, used, gross, network, saved, eff
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",

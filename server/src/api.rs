@@ -25,6 +25,7 @@ const COOKIE_NAME: &str = "solax_token";
 #[derive(Clone, Debug)]
 pub struct LiveConfig {
     pub location_id: i64,
+    pub base: Arc<Config>,
     pub effective: crate::db::EffectiveConfig,
 }
 
@@ -38,6 +39,8 @@ pub struct AppState {
     pub solar_windows: Arc<RwLock<BTreeMap<NaiveDate, Window>>>,
     pub updates: broadcast::Sender<Arc<solax_api::LiveEvent>>,
     pub curves: crate::projection::CurveCache,
+    pub settings_lock: Arc<tokio::sync::Mutex<()>>,
+    pub weather_notify: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
@@ -47,6 +50,10 @@ impl AppState {
 
     pub fn live_location_id(&self) -> i64 {
         self.live.read().unwrap().location_id
+    }
+
+    pub fn live_base_config(&self) -> Arc<Config> {
+        self.live.read().unwrap().base.clone()
     }
 }
 

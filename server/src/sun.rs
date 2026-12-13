@@ -1,7 +1,7 @@
 //! Sunrise and sunset times from latitude and longitude using the NOAA solar
 //! equations (accurate to within ~1–2 minutes).
 
-use chrono::{Datelike, NaiveDate};
+use chrono::NaiveDate;
 
 const RAD: f64 = std::f64::consts::PI / 180.0;
 
@@ -34,7 +34,6 @@ pub fn sun_times(date: NaiveDate, lat: f64, lon: f64) -> (Option<i64>, Option<i6
     }
     let hour = cos_hour.acos() / RAD / 360.0;
     let to_epoch = |julian: f64| ((julian - 2_440_587.5) * 86_400.0).round() as i64;
-    let _ = date.year();
     (Some(to_epoch(transit - hour)), Some(to_epoch(transit + hour)))
 }
 

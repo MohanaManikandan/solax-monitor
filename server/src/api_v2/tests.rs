@@ -1,935 +1,10 @@
-//! Version 2 of the HTTP API (`/api/v2`).
-//!
-//! Shares handlers and core logic with v1 while extending responses and adding
-//! new capabilities without breaking v1 clients.
-
-use std::collections::BTreeMap;
-use std::fmt::Write as _;
-
-use axum::body::Body;
-use axum::extract::{Path, Query, Request, State};
-use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
-use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
-use axum::{Json, Router};
-use chrono::{Duration, NaiveDate, TimeZone};
-use serde::Deserialize;
-use solax_api::v2::{
-    ApiVersion, Cleaning, CloseCycleRequest, Day, DaySummary, FaultEvent, ForecastResponse,
-    HistorySpan, ImpactPageSettings, LedgerData, LocationPageSettings, MeterReading, Now, Registry,
-    SavingsSettings, Site, SiteSettings, SystemPageSettings, TariffPageSettings, ValidationError,
-    ValidationErrors, WeatherDay, WeatherDaysResponse,
-};
-
-use crate::api::{ApiError, AppState};
-use crate::api_v1::{self, DayQuery, DaysQuery};
-use crate::config::{self, ConfigPatch};
-use crate::db::{EffectiveConfig, SettingsError};
-use crate::{analytics, clock, now, sun};
-
-pub fn routes(state: AppState) -> Router<AppState> {
-    let reads = Router::new()
-        .route("/version", get(version_handler))
-        .route("/registry", get(registry_handler))
-        .route("/now", get(now_handler))
-        .route("/day", get(day_handler))
-        .route("/days", get(days_handler))
-        .route("/curve", get(api_v1::curve_handler))
-        .route("/weather", get(api_v1::weather_handler))
-        .route("/weather/days", get(weather_days_handler))
-        .route("/forecast", get(forecast_handler))
-        .route("/faults", get(faults_handler))
-        .route("/export", get(export_v2_handler))
-        .route("/settings", get(get_settings_handler))
-        .route("/ledger", get(get_ledger_handler))
-        .route("/cleanings", get(get_cleanings_handler));
-
-    let writes = Router::new()
-        .route("/settings/site", put(put_site_settings_handler))
-        .route("/settings/savings", put(put_savings_settings_handler))
-        .route("/settings/system", put(put_system_page_handler))
-        .route("/settings/tariff", put(put_tariff_page_handler))
-        .route("/settings/impact", put(put_impact_page_handler))
-        .route("/settings/location", put(put_location_page_handler))
-        .route("/ledger", put(put_ledger_handler))
-        .route("/ledger/readings", post(post_reading_handler))
-        .route("/ledger/readings/{at}", delete(delete_reading_handler))
-        .route("/ledger/cycles", post(post_cycle_handler))
-        .route("/cleanings", post(post_cleaning_handler))
-        .route("/cleanings/{date}", delete(delete_cleaning_handler))
-        .layer(axum::middleware::from_fn_with_state(
-            state,
-            require_writable_same_origin,
-        ));
-
-    let bulk = reads
-        .merge(writes)
-        .layer(tower_http::compression::CompressionLayer::new());
-
-    // Keep SSE outside the compression layer so events flush immediately.
-    let live = Router::new().route("/live", get(api_v1::live_handler));
-    bulk.merge(live)
-}
-
-async fn require_writable_same_origin(
-    State(state): State<AppState>,
-    request: Request,
-    next: Next,
-) -> Response {
-    if state.config.server.read_only {
-        return (StatusCode::FORBIDDEN, "server is in read-only mode").into_response();
-    }
-    if matches!(
-        *request.method(),
-        Method::POST | Method::PUT | Method::DELETE | Method::PATCH
-    ) {
-        let headers = request.headers();
-        if let Some(fetch_site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
-            if fetch_site == "cross-site" {
-                return (StatusCode::FORBIDDEN, "cross-site writes are not allowed")
-                    .into_response();
-            }
-        }
-        if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
-            let origin_authority = origin
-                .strip_prefix("https://")
-                .or_else(|| origin.strip_prefix("http://"))
-                .and_then(|rest| rest.split('/').next());
-            let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
-            match (origin_authority, host) {
-                (Some(orig), Some(host)) if orig.eq_ignore_ascii_case(host) => {}
-                _ => {
-                    return (StatusCode::FORBIDDEN, "cross-origin writes are not allowed")
-                        .into_response();
-                }
-            }
-        }
-    }
-    next.run(request).await
-}
-
-async fn version_handler(State(state): State<AppState>) -> Json<ApiVersion> {
-    Json(ApiVersion {
-        api: 2,
-        build: env!("CARGO_PKG_VERSION").to_string(),
-        features: vec![
-            "site-facts".to_string(),
-            "sun-times".to_string(),
-            "weather-range".to_string(),
-            "forecast".to_string(),
-            "settings".to_string(),
-            "faults".to_string(),
-            "export-range".to_string(),
-        ],
-        read_only: state.config.server.read_only,
-    })
-}
-
-fn history_span(timezone: chrono_tz::Tz, stored: i64, earliest: Option<i64>) -> HistorySpan {
-    let since = earliest.and_then(|ts| {
-        chrono::DateTime::from_timestamp(ts, 0)
-            .map(|utc| utc.with_timezone(&timezone).date_naive().to_string())
-    });
-    HistorySpan {
-        since,
-        readings: stored.max(0) as u64,
-    }
-}
-
-async fn registry_handler(State(state): State<AppState>) -> Result<Json<Registry>, ApiError> {
-    let mut v1 = api_v1::build_registry(&state);
-    let live = state.live_config().effective;
-    v1.site.rating_kw = live.rating_kw;
-    v1.site.max_output_kw = Some(live.max_output_kw);
-    v1.site.co2_kg_per_kwh = live.co2_kg_per_kwh;
-    v1.site.panel_kwp = live.panel_kwp;
-    v1.site.inverter_serial = live.inverter_serial;
-    v1.site.poll_interval_seconds = live.poll_interval_seconds;
-
-    let (stored, earliest) = state.store.history_span().await?;
-    Ok(Json(Registry {
-        roles: v1.roles,
-        metrics: v1.metrics,
-        site: Site {
-            v1: v1.site,
-            latitude: Some(live.latitude),
-            longitude: Some(live.longitude),
-            commissioned_on: live.commissioned_on,
-            provider_name: live.provider_name,
-            history: Some(history_span(state.config.storage.timezone, stored, earliest)),
-        },
-    }))
-}
-
-async fn now_handler(State(state): State<AppState>) -> Result<Json<Now>, ApiError> {
-    let v1 = now::build_now(&state).await?;
-    let history = Some(history_span(
-        state.config.storage.timezone,
-        v1.stored,
-        v1.earliest,
-    ));
-    Ok(Json(Now { v1, history }))
-}
-
-async fn day_handler(
-    State(state): State<AppState>,
-    Query(query): Query<DayQuery>,
-) -> Result<Json<Day>, ApiError> {
-    let (date, v1) = api_v1::build_day(&state, &query).await?;
-    let timezone = state.config.storage.timezone;
-    let live = state.live_config();
-    let (sunrise_at, sunset_at) = match state.store.solar_schedule(live.location_id, date)? {
-        Some(day) => (
-            timezone
-                .from_local_datetime(&date.and_time(day.sunrise))
-                .earliest()
-                .map(|t| t.timestamp()),
-            timezone
-                .from_local_datetime(&date.and_time(day.sunset))
-                .earliest()
-                .map(|t| t.timestamp()),
-        ),
-        None => sun::sun_times(date, live.effective.latitude, live.effective.longitude),
-    };
-    Ok(Json(Day {
-        v1,
-        sunrise_at,
-        sunset_at,
-    }))
-}
-
-async fn days_handler(
-    State(state): State<AppState>,
-    Query(query): Query<DaysQuery>,
-) -> Result<Json<Vec<DaySummary>>, ApiError> {
-    let (from, to) = api_v1::parse_day_range(&query, analytics::MAX_DAYS_PER_V2_REQUEST)?;
-    let timezone = state.config.storage.timezone;
-    let today = clock::today(timezone);
-    let rows = analytics::all_day_summaries(&state.store, &state.registry, from, to, today).await?;
-    let mut out = Vec::with_capacity(rows.len());
-    for v1 in rows {
-        let fault_events = if v1.fault_readings == 0 {
-            Some(0)
-        } else if let Ok(date) = NaiveDate::parse_from_str(&v1.date, "%Y-%m-%d") {
-            let (d_from, d_to) = clock::day_bounds(timezone, date);
-            Some(state.store.fault_events(d_from, d_to).await?.len() as u32)
-        } else {
-            None
-        };
-        out.push(DaySummary { v1, fault_events });
-    }
-    Ok(Json(out))
-}
-
-async fn faults_handler(
-    State(state): State<AppState>,
-    Query(query): Query<DaysQuery>,
-) -> Result<Json<Vec<FaultEvent>>, ApiError> {
-    let (from, to) = api_v1::parse_day_range(&query, analytics::MAX_DAYS_PER_REQUEST)?;
-    let timezone = state.config.storage.timezone;
-    let (range_start, _) = clock::day_bounds(timezone, from);
-    let (_, range_end) = clock::day_bounds(timezone, to);
-    Ok(Json(state.store.fault_events(range_start, range_end).await?))
-}
-
-const MAX_RAW_EXPORT_DAYS: i64 = 31;
-
-#[derive(Deserialize)]
-struct ExportQuery {
-    date: Option<String>,
-    from: Option<String>,
-    to: Option<String>,
-    format: Option<String>,
-    resolution: Option<String>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    refresh: Option<bool>,
-}
-
-async fn export_v2_handler(
-    State(state): State<AppState>,
-    Query(query): Query<ExportQuery>,
-) -> Result<Response, ApiError> {
-    if query.from.is_none() && query.to.is_none() {
-        if let Some(ref date_str) = query.date {
-            api_v1::parse_date(date_str, "date")?;
-        }
-        return crate::api::export_handler(
-            State(state),
-            Query(crate::api::RangeQuery {
-                from: None,
-                to: None,
-                date: query.date,
-            }),
-        )
-        .await;
-    }
-
-    if let Some(ref format) = query.format {
-        if !format.eq_ignore_ascii_case("csv") {
-            return Err(ApiError::BadRequest(format!(
-                "unsupported export format {format:?}; only \"csv\" is supported"
-            )));
-        }
-    }
-
-    let resolution = query.resolution.as_deref().unwrap_or("day");
-    if resolution != "day" && resolution != "raw" {
-        return Err(ApiError::BadRequest(format!(
-            "unsupported resolution {resolution:?}; use \"day\" or \"raw\""
-        )));
-    }
-
-    let max_days = if resolution == "raw" {
-        MAX_RAW_EXPORT_DAYS
-    } else {
-        analytics::MAX_DAYS_PER_V2_REQUEST
-    };
-    let range = DaysQuery {
-        from: query.from.clone(),
-        to: query.to.clone(),
-    };
-    let (from, to) = api_v1::parse_day_range(&range, max_days)?;
-    let filename = format!("solax-{from}_{to}-{resolution}.csv");
-    let timezone = state.config.storage.timezone;
-
-    let body = if resolution == "day" {
-        const BATCH_DAYS: i64 = 30;
-        let stream = futures_util::stream::unfold(
-            (Some(from), true, state.clone()),
-            move |(cursor, need_header, state)| async move {
-                let start = cursor?;
-                let batch_end = (start + Duration::days(BATCH_DAYS - 1)).min(to);
-                let next_cursor = if batch_end < to {
-                    Some(batch_end + Duration::days(1))
-                } else {
-                    None
-                };
-
-                let mut chunk = String::new();
-                if need_header {
-                    chunk.push_str(
-                        "date,yield_kwh,peak_power_w,peak_at,producing_from,producing_until,\
-                         lifetime_kwh,limit_seconds,derate_count,derate_seconds,\
-                         fault_readings,fault_events,samples\n",
-                    );
-                }
-
-                let today = clock::today(timezone);
-                let summaries = match analytics::all_day_summaries(
-                    &state.store,
-                    &state.registry,
-                    start,
-                    batch_end,
-                    today,
-                )
-                .await
-                {
-                    Ok(rows) => rows,
-                    Err(err) => return Some((Err(err), (None, false, state))),
-                };
-
-                let yield_dec = state.registry.daily_yield().decimals as usize;
-                let hero_dec = state.registry.hero().decimals as usize;
-                let life_dec = state.registry.lifetime_yield().decimals as usize;
-
-                for row in summaries {
-                    let fault_events = if row.fault_readings == 0 {
-                        0
-                    } else if let Ok(date) = NaiveDate::parse_from_str(&row.date, "%Y-%m-%d") {
-                        let (d_from, d_to) = clock::day_bounds(timezone, date);
-                        match state.store.fault_events(d_from, d_to).await {
-                            Ok(ev) => ev.len(),
-                            Err(err) => return Some((Err(err), (None, false, state))),
-                        }
-                    } else {
-                        0
-                    };
-
-                    let _ = write!(chunk, "{},", row.date);
-                    if let Some(v) = row.yield_kwh {
-                        let _ = write!(chunk, "{v:.yield_dec$}");
-                    }
-                    chunk.push(',');
-                    if let Some(v) = row.peak_power_w {
-                        let _ = write!(chunk, "{v:.hero_dec$}");
-                    }
-                    chunk.push(',');
-                    if let Some(ts) = row.peak_at {
-                        chunk.push_str(&crate::api::csv_field(&crate::api::format_local_moment(
-                            ts, timezone,
-                        )));
-                    }
-                    chunk.push(',');
-                    if let Some(ts) = row.producing_from {
-                        chunk.push_str(&crate::api::csv_field(&crate::api::format_local_moment(
-                            ts, timezone,
-                        )));
-                    }
-                    chunk.push(',');
-                    if let Some(ts) = row.producing_until {
-                        chunk.push_str(&crate::api::csv_field(&crate::api::format_local_moment(
-                            ts, timezone,
-                        )));
-                    }
-                    chunk.push(',');
-                    if let Some(v) = row.lifetime_kwh {
-                        let _ = write!(chunk, "{v:.life_dec$}");
-                    }
-                    chunk.push(',');
-                    if let Some(v) = row.limit_seconds {
-                        let _ = write!(chunk, "{v}");
-                    }
-                    chunk.push(',');
-                    if let Some(v) = row.derate_count {
-                        let _ = write!(chunk, "{v}");
-                    }
-                    chunk.push(',');
-                    if let Some(v) = row.derate_seconds {
-                        let _ = write!(chunk, "{v}");
-                    }
-                    let _ = writeln!(
-                        chunk,
-                        ",{},{},{}",
-                        row.fault_readings, fault_events, row.samples
-                    );
-                }
-
-                Some((Ok::<String, anyhow::Error>(chunk), (next_cursor, false, state)))
-            },
-        );
-        Body::from_stream(stream)
-    } else {
-        let stream = futures_util::stream::unfold(
-            (Some(from), true, state.clone()),
-            move |(cursor, need_header, state)| async move {
-                if need_header {
-                    let mut header_row = String::from("date,");
-                    crate::api::append_raw_csv_header(&mut header_row, &state.registry);
-                    return Some((
-                        Ok::<String, anyhow::Error>(header_row),
-                        (cursor, false, state),
-                    ));
-                }
-                let date = cursor?;
-                let next_cursor = if date < to {
-                    Some(date + Duration::days(1))
-                } else {
-                    None
-                };
-                let (d_from, d_to) = clock::day_bounds(timezone, date);
-                let snapshots = match state.store.history(d_from, d_to).await {
-                    Ok(rows) => rows,
-                    Err(err) => return Some((Err(err), (None, false, state))),
-                };
-                let mut chunk = String::new();
-                let date_str = date.to_string();
-                for snapshot in &snapshots {
-                    chunk.push_str(&date_str);
-                    chunk.push(',');
-                    crate::api::append_snapshot_csv_row(
-                        &mut chunk,
-                        snapshot,
-                        &state.registry,
-                        timezone,
-                    );
-                }
-                Some((Ok::<String, anyhow::Error>(chunk), (next_cursor, false, state)))
-            },
-        );
-        Body::from_stream(stream)
-    };
-
-    Ok((
-        [
-            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
-            (
-                header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{filename}\""),
-            ),
-        ],
-        body,
-    )
-        .into_response())
-}
-
-const MAX_FORECAST_DAYS: u32 = 14;
-
-#[derive(Deserialize)]
-struct ForecastQuery {
-    days: Option<u32>,
-}
-
-fn build_weather_days(
-    state: &AppState,
-    from: NaiveDate,
-    to: NaiveDate,
-) -> Result<(Vec<WeatherDay>, Option<i64>), ApiError> {
-    let timezone = state.config.storage.timezone;
-    let (range_start, _) = clock::day_bounds(timezone, from);
-    let (_, range_end) = clock::day_bounds(timezone, to);
-    let location_id = state.live_location_id();
-    let rows = state
-        .store
-        .weather_hours(location_id, range_start, range_end + 1)?;
-    let mut fetched_at: Option<i64> = None;
-    let mut by_date: BTreeMap<NaiveDate, Vec<solax_api::WeatherHour>> = BTreeMap::new();
-    for row in rows {
-        fetched_at = Some(fetched_at.map_or(row.fetched_at, |cur| cur.max(row.fetched_at)));
-        let Some(dt) = chrono::DateTime::from_timestamp(row.valid_at, 0) else {
-            continue;
-        };
-        let local_date = dt.with_timezone(&timezone).date_naive();
-        by_date
-            .entry(local_date)
-            .or_default()
-            .push(api_v1::to_api_weather_hour(row));
-    }
-    let days = from
-        .iter_days()
-        .take_while(|d| *d <= to)
-        .map(|date| {
-            let hours = by_date.remove(&date).unwrap_or_default();
-            let missing = hours.is_empty();
-            WeatherDay {
-                date: date.to_string(),
-                hours,
-                missing,
-            }
-        })
-        .collect();
-    Ok((days, fetched_at))
-}
-
-async fn weather_days_handler(
-    State(state): State<AppState>,
-    Query(query): Query<DaysQuery>,
-) -> Result<impl IntoResponse, ApiError> {
-    let (from, to) = api_v1::parse_day_range(&query, analytics::MAX_DAYS_PER_REQUEST)?;
-    let (days, _) = build_weather_days(&state, from, to)?;
-    let mut headers = HeaderMap::new();
-    if to < clock::today(state.config.storage.timezone) {
-        headers.insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("public, max-age=86400"),
-        );
-    }
-    Ok((headers, Json(WeatherDaysResponse { days })))
-}
-
-async fn forecast_handler(
-    State(state): State<AppState>,
-    Query(query): Query<ForecastQuery>,
-) -> Result<Json<ForecastResponse>, ApiError> {
-    let days_count = query.days.unwrap_or(7);
-    if days_count == 0 || days_count > MAX_FORECAST_DAYS {
-        return Err(ApiError::BadRequest(format!(
-            "days must be between 1 and {MAX_FORECAST_DAYS}"
-        )));
-    }
-    let timezone = state.config.storage.timezone;
-    let from = clock::today(timezone) + Duration::days(1);
-    let to = from + Duration::days(i64::from(days_count) - 1);
-    let (days, fetched_at) = build_weather_days(&state, from, to)?;
-    Ok(Json(ForecastResponse { fetched_at, days }))
-}
-
-// ---- Settings, ledger, and cleaning log ----------------------------------
-
-async fn parse_if_match_or_conflict(state: &AppState, headers: &HeaderMap) -> Result<u64, Response> {
-    let parsed = headers
-        .get(header::IF_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|raw| {
-            let trimmed = raw.trim();
-            trimmed
-                .strip_prefix("W/")
-                .unwrap_or(trimmed)
-                .trim()
-                .trim_matches('"')
-                .parse::<u64>()
-                .ok()
-        });
-    if let Some(etag) = parsed {
-        return Ok(etag);
-    }
-    if let Ok(current) = state.store.settings_state(state.config.clone()).await {
-        return Err((
-            StatusCode::PRECONDITION_FAILED,
-            etag_headers(&current.etag),
-            Json(current),
-        )
-            .into_response());
-    }
-    Err((StatusCode::PRECONDITION_REQUIRED, "If-Match header is required").into_response())
-}
-
-fn etag_headers(etag: &str) -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    if let Ok(val) = HeaderValue::from_str(&format!("\"{etag}\"")) {
-        headers.insert(header::ETAG, val);
-    }
-    headers
-}
-
-fn settings_error_response(err: SettingsError) -> Response {
-    match err {
-        SettingsError::PreconditionFailed(current) => (
-            StatusCode::PRECONDITION_FAILED,
-            etag_headers(&current.etag),
-            Json(current),
-        )
-            .into_response(),
-        SettingsError::Validation(errors) => (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(ValidationErrors { errors }),
-        )
-            .into_response(),
-        SettingsError::NotFound(msg) => (StatusCode::NOT_FOUND, msg).into_response(),
-        SettingsError::Internal(e) => ApiError::Internal(e).into_response(),
-    }
-}
-
-fn apply_live_and_config(
-    state: &AppState,
-    eff: EffectiveConfig,
-    patch: ConfigPatch,
-) -> Result<(), ApiError> {
-    let location_changed = {
-        let cur = state.live.read().unwrap();
-        (cur.effective.latitude - eff.latitude).abs() > 1e-9
-            || (cur.effective.longitude - eff.longitude).abs() > 1e-9
-    };
-    let new_location_id = if location_changed {
-        let id = state.store.ensure_location(eff.latitude, eff.longitude)?;
-        let tz = state.config.storage.timezone;
-        let today = clock::today(tz);
-        let mut windows = state.solar_windows.write().unwrap();
-        for offset in 0..8_i64 {
-            let date = today + Duration::days(offset);
-            let window = match state.store.solar_schedule(id, date)? {
-                Some(day) => clock::Window {
-                    from: day.sunrise,
-                    until: day.sunset,
-                },
-                None => {
-                    let (rise, set) = sun::sun_times(date, eff.latitude, eff.longitude);
-                    match (rise, set) {
-                        (Some(r), Some(s)) => {
-                            let rt = chrono::DateTime::from_timestamp(r, 0)
-                                .map(|dt| dt.with_timezone(&tz).time());
-                            let st = chrono::DateTime::from_timestamp(s, 0)
-                                .map(|dt| dt.with_timezone(&tz).time());
-                            match (rt, st) {
-                                (Some(from), Some(until)) if from < until => {
-                                    clock::Window { from, until }
-                                }
-                                _ => crate::weather::fallback_window(),
-                            }
-                        }
-                        _ => crate::weather::fallback_window(),
-                    }
-                }
-            };
-            windows.insert(date, window);
-        }
-        id
-    } else {
-        state.live_location_id()
-    };
-
-    state.store.set_limits(
-        Some(eff.max_output_kw * 1000.0),
-        Some(eff.derated_output_kw * 1000.0),
-    );
-    {
-        let mut guard = state.live.write().unwrap();
-        guard.location_id = new_location_id;
-        guard.effective = eff;
-    }
-
-    if let Some(ref path) = state.config_path {
-        config::persist_overrides(path, &patch)?;
-    }
-    Ok(())
-}
-
-async fn get_settings_handler(
-    State(state): State<AppState>,
-) -> Result<impl IntoResponse, ApiError> {
-    let settings = state.store.settings_state(state.config.clone()).await?;
-    let headers = etag_headers(&settings.etag);
-    Ok((headers, Json(settings)))
-}
-
-async fn put_site_settings_handler(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(site): Json<SiteSettings>,
-) -> Response {
-    let expected = match parse_if_match_or_conflict(&state, &headers).await {
-        Ok(etag) => etag,
-        Err(resp) => return resp,
-    };
-    let patch = ConfigPatch {
-        latitude: Some(site.lat),
-        longitude: Some(site.lon),
-        rating_kw: site.rating_w.map(|w| w / 1000.0),
-        panel_kwp: Some(site.array_kw.or(state.config.site.panel_kwp)),
-        commissioned_on: Some(site.commissioned.clone()),
-        ..Default::default()
-    };
-    match state
-        .store
-        .update_site_settings(state.config.clone(), expected, site)
-        .await
-    {
-        Ok((updated, eff)) => {
-            if let Err(err) = apply_live_and_config(&state, eff, patch) {
-                return err.into_response();
-            }
-            (etag_headers(&updated.etag), Json(updated)).into_response()
-        }
-        Err(err) => settings_error_response(err),
-    }
-}
-
-async fn put_savings_settings_handler(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(savings): Json<SavingsSettings>,
-) -> Response {
-    let expected = match parse_if_match_or_conflict(&state, &headers).await {
-        Ok(etag) => etag,
-        Err(resp) => return resp,
-    };
-    let co2 = savings.grid_kg_per_kwh;
-    match state
-        .store
-        .update_savings_settings(state.config.clone(), expected, savings)
-        .await
-    {
-        Ok((updated, eff)) => {
-            let patch = ConfigPatch {
-                co2_kg_per_kwh: Some(co2),
-                ..Default::default()
-            };
-            if let Err(err) = apply_live_and_config(&state, eff, patch) {
-                return err.into_response();
-            }
-            (etag_headers(&updated.etag), Json(updated)).into_response()
-        }
-        Err(err) => settings_error_response(err),
-    }
-}
-
-async fn put_system_page_handler(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(page): Json<SystemPageSettings>,
-) -> Response {
-    let expected = match parse_if_match_or_conflict(&state, &headers).await {
-        Ok(etag) => etag,
-        Err(resp) => return resp,
-    };
-    let patch = ConfigPatch {
-        rating_kw: page.rating_w.map(|w| w / 1000.0),
-        max_output_kw: page.max_output_kw,
-        panel_kwp: Some(page.array_kw.or(state.config.site.panel_kwp)),
-        commissioned_on: Some(page.commissioned.clone()),
-        ..Default::default()
-    };
-    match state
-        .store
-        .update_system_page(state.config.clone(), expected, page)
-        .await
-    {
-        Ok((updated, eff)) => {
-            if let Err(err) = apply_live_and_config(&state, eff, patch) {
-                return err.into_response();
-            }
-            (etag_headers(&updated.etag), Json(updated)).into_response()
-        }
-        Err(err) => settings_error_response(err),
-    }
-}
-
-async fn put_tariff_page_handler(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(page): Json<TariffPageSettings>,
-) -> Response {
-    let expected = match parse_if_match_or_conflict(&state, &headers).await {
-        Ok(etag) => etag,
-        Err(resp) => return resp,
-    };
-    let provider_patch = page
-        .provider_name
-        .as_ref()
-        .map(|s| Some(s.trim().to_string()));
-    match state
-        .store
-        .update_tariff_page(state.config.clone(), expected, page)
-        .await
-    {
-        Ok((updated, eff)) => {
-            let patch = ConfigPatch {
-                provider_name: provider_patch,
-                ..Default::default()
-            };
-            if let Err(err) = apply_live_and_config(&state, eff, patch) {
-                return err.into_response();
-            }
-            (etag_headers(&updated.etag), Json(updated)).into_response()
-        }
-        Err(err) => settings_error_response(err),
-    }
-}
-
-async fn put_impact_page_handler(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(page): Json<ImpactPageSettings>,
-) -> Response {
-    let expected = match parse_if_match_or_conflict(&state, &headers).await {
-        Ok(etag) => etag,
-        Err(resp) => return resp,
-    };
-    let co2 = page.grid_kg_per_kwh;
-    match state
-        .store
-        .update_impact_page(state.config.clone(), expected, page)
-        .await
-    {
-        Ok((updated, eff)) => {
-            let patch = ConfigPatch {
-                co2_kg_per_kwh: Some(co2),
-                ..Default::default()
-            };
-            if let Err(err) = apply_live_and_config(&state, eff, patch) {
-                return err.into_response();
-            }
-            (etag_headers(&updated.etag), Json(updated)).into_response()
-        }
-        Err(err) => settings_error_response(err),
-    }
-}
-
-async fn put_location_page_handler(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(page): Json<LocationPageSettings>,
-) -> Response {
-    let expected = match parse_if_match_or_conflict(&state, &headers).await {
-        Ok(etag) => etag,
-        Err(resp) => return resp,
-    };
-    let patch = ConfigPatch {
-        latitude: Some(page.lat),
-        longitude: Some(page.lon),
-        ..Default::default()
-    };
-    match state
-        .store
-        .update_location_page(state.config.clone(), expected, page)
-        .await
-    {
-        Ok((updated, eff)) => {
-            if let Err(err) = apply_live_and_config(&state, eff, patch) {
-                return err.into_response();
-            }
-            (etag_headers(&updated.etag), Json(updated)).into_response()
-        }
-        Err(err) => settings_error_response(err),
-    }
-}
-
-async fn get_ledger_handler(State(state): State<AppState>) -> Result<Json<LedgerData>, ApiError> {
-    Ok(Json(state.store.ledger_state().await?))
-}
-
-async fn put_ledger_handler(
-    State(state): State<AppState>,
-    Json(ledger): Json<LedgerData>,
-) -> Response {
-    match state.store.replace_ledger(ledger).await {
-        Ok(updated) => Json(updated).into_response(),
-        Err(err) => settings_error_response(err),
-    }
-}
-
-async fn post_reading_handler(
-    State(state): State<AppState>,
-    Json(reading): Json<MeterReading>,
-) -> Response {
-    match state.store.add_meter_reading(reading).await {
-        Ok(updated) => (StatusCode::CREATED, Json(updated)).into_response(),
-        Err(err) => settings_error_response(err),
-    }
-}
-
-async fn delete_reading_handler(
-    State(state): State<AppState>,
-    Path(at): Path<String>,
-) -> Response {
-    match state.store.delete_meter_reading(at).await {
-        Ok(updated) => Json(updated).into_response(),
-        Err(err) => settings_error_response(err),
-    }
-}
-
-async fn post_cycle_handler(
-    State(state): State<AppState>,
-    Json(req): Json<CloseCycleRequest>,
-) -> Response {
-    match state.store.close_cycle(state.config.clone(), req).await {
-        Ok(updated) => (etag_headers(&updated.etag), Json(updated)).into_response(),
-        Err(err) => settings_error_response(err),
-    }
-}
-
-async fn get_cleanings_handler(
-    State(state): State<AppState>,
-) -> Result<Json<Vec<Cleaning>>, ApiError> {
-    Ok(Json(state.store.cleanings_list().await?))
-}
-
-async fn post_cleaning_handler(
-    State(state): State<AppState>,
-    Json(cleaning): Json<Cleaning>,
-) -> Response {
-    match state.store.upsert_cleaning(cleaning).await {
-        Ok(updated) => (StatusCode::CREATED, Json(updated)).into_response(),
-        Err(err) => settings_error_response(err),
-    }
-}
-
-async fn delete_cleaning_handler(
-    State(state): State<AppState>,
-    Path(date): Path<String>,
-) -> Response {
-    if NaiveDate::parse_from_str(&date, "%Y-%m-%d").is_err() || date.len() != 10 {
-        return settings_error_response(SettingsError::Validation(vec![ValidationError {
-            field: "date".into(),
-            message: "Date must be YYYY-MM-DD.".into(),
-        }]));
-    }
-    match state.store.delete_cleaning(date).await {
-        Ok(updated) => Json(updated).into_response(),
-        Err(err) => settings_error_response(err),
-    }
-}
-
-#[cfg(test)]
-mod tests {
     use axum::http::{Method, StatusCode};
     use chrono::{NaiveDate, TimeZone};
     use solax_api::v2::{
         ApiVersion, Cleaning, CloseCycleRequest, ClosedCycle, Day, DaySummary, FaultEvent,
-        ForecastResponse, LedgerData, LocationPageSettings, MeterReading, Now, Registry,
-        SettingsState, SiteSettings, SystemPageSettings, TariffKind, TariffPageSettings,
-        ValidationErrors, WeatherDaysResponse,
+        ForecastResponse, ImpactPageSettings, LedgerData, LocationPageSettings, MeterReading, Now,
+        Registry, SavingsSettings, SettingsState, SiteSettings, SystemPageSettings, TariffKind,
+        TariffPageSettings, ValidationErrors, WeatherDaysResponse,
     };
 
     use crate::test_support::{self, get, SyntheticDay, TOKEN};
@@ -1056,17 +131,20 @@ mod tests {
             crate::weather::load_windows(&store, location_id, cfg.storage.timezone).unwrap();
         let (updates, _) = tokio::sync::broadcast::channel(8);
         let state = crate::api::AppState {
-            config: cfg,
+            config: cfg.clone(),
             config_path: None,
             registry: test_support::registry(),
             store,
             live: std::sync::Arc::new(std::sync::RwLock::new(crate::api::LiveConfig {
                 location_id,
+                base: cfg,
                 effective,
             })),
             solar_windows,
             updates,
             curves: crate::projection::CurveCache::default(),
+            settings_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+            weather_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
         };
 
         let (_, ver_body) = get(&state, "/api/v2/version", Some(TOKEN)).await;
@@ -1200,7 +278,6 @@ mod tests {
             assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
         }
     }
-
     async fn send_json(
         state: &crate::api::AppState,
         method: Method,
@@ -1280,11 +357,14 @@ longitude = 77.5946
             store,
             live: std::sync::Arc::new(std::sync::RwLock::new(crate::api::LiveConfig {
                 location_id,
+                base: cfg.clone(),
                 effective: eff,
             })),
             solar_windows,
             updates,
             curves: crate::projection::CurveCache::default(),
+            settings_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+            weather_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
         };
 
         // Initial GET returns seeded defaults + etag "1".
@@ -1488,12 +568,24 @@ longitude = 77.5946
             next_cycle_start: Some("2027-01-01".into()),
             next_banked0: Some(45.0),
         };
+        // Missing If-Match returns 412 with current ETag; matching If-Match succeeds.
         let (status, body) = send_json(
             &state,
             Method::POST,
             "/api/v2/ledger/cycles",
             Some(serde_json::to_string(&close_req).unwrap()),
             &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+        let conflict: SettingsState = serde_json::from_slice(&body).unwrap();
+
+        let (status, body) = send_json(
+            &state,
+            Method::POST,
+            "/api/v2/ledger/cycles",
+            Some(serde_json::to_string(&close_req).unwrap()),
+            &[("if-match", &format!("\"{}\"", conflict.etag))],
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -1747,4 +839,635 @@ longitude = 77.5946
             assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
         }
     }
-}
+
+    fn state_with_config_dir(
+        cfg_dir: &std::path::Path,
+        db_dir: &std::path::Path,
+        inverter_extra: &str,
+        site_extra: &str,
+    ) -> (std::path::PathBuf, crate::api::AppState) {
+        let cfg_path = cfg_dir.join("config.toml");
+        let db_path = db_dir.join("solax.db");
+        std::fs::write(
+            &cfg_path,
+            format!(
+                r#"
+[inverter]
+address = "127.0.0.1:9"
+dongle_serial = "TEST"
+inverter_serial = "XM-TEST"
+{inverter_extra}
+
+[server]
+bind = "127.0.0.1:0"
+token = "{TOKEN}"
+
+[storage]
+database_path = "{}"
+timezone = "Asia/Kolkata"
+
+[weather]
+latitude = 12.9716
+longitude = 77.5946
+
+[site]
+{site_extra}
+"#,
+                db_path.display()
+            ),
+        )
+        .unwrap();
+        let cfg = std::sync::Arc::new(
+            crate::config::parse(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap(),
+        );
+        let store = crate::db::Store::open(
+            &db_path,
+            test_support::registry(),
+            cfg.storage.timezone,
+        )
+        .unwrap();
+        store.seed_settings(&cfg).unwrap();
+        let effective = store.effective_config(&cfg).unwrap();
+        let location_id = store
+            .ensure_location(effective.latitude, effective.longitude)
+            .unwrap();
+        let solar_windows =
+            crate::weather::load_windows(&store, location_id, cfg.storage.timezone).unwrap();
+        let (updates, _) = tokio::sync::broadcast::channel(8);
+        let state = crate::api::AppState {
+            config: cfg.clone(),
+            config_path: Some(cfg_path.clone()),
+            registry: test_support::registry(),
+            store,
+            live: std::sync::Arc::new(std::sync::RwLock::new(crate::api::LiveConfig {
+                location_id,
+                base: cfg,
+                effective,
+            })),
+            solar_windows,
+            updates,
+            curves: crate::projection::CurveCache::default(),
+            settings_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+            weather_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
+        };
+        (cfg_path, state)
+    }
+
+    #[tokio::test]
+    async fn settings_site_savings_impact_and_clearing_overrides_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cfg_path, state) = state_with_config_dir(
+            dir.path(),
+            dir.path(),
+            "rating_kw = 3.0\nmax_output_kw = 3.3",
+            "panel_kwp = 3.65\ncommissioned_on = \"2024-06-01\"\nprovider_name = \"TNEB\"",
+        );
+
+        let (status, body) = get(&state, "/api/v2/settings", Some(TOKEN)).await;
+        assert_eq!(status, StatusCode::OK);
+        let s0: SettingsState = serde_json::from_slice(&body).unwrap();
+        assert_eq!(s0.provider_name.as_deref(), Some("TNEB"));
+        assert_eq!(s0.max_output_kw, Some(3.3));
+        assert_eq!(s0.site.array_kw, None);
+        assert_eq!(s0.savings.capacity_kw, 3.65);
+
+        // PUT /settings/site updates location, rating, array, and commissioned date.
+        let mut site_req: SiteSettings = s0.site.clone();
+        site_req.lat = Some(13.0827);
+        site_req.lon = Some(80.2707);
+        site_req.rating_w = Some(4000.0);
+        site_req.array_kw = Some(4.4);
+        site_req.commissioned = Some("2025-01-15".into());
+        let (status, body) = send_json(
+            &state,
+            Method::PUT,
+            "/api/v2/settings/site",
+            Some(serde_json::to_string(&site_req).unwrap()),
+            &[("if-match", "\"1\"")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let s1: SettingsState = serde_json::from_slice(&body).unwrap();
+        assert_eq!(s1.site.lat, Some(13.0827));
+        assert_eq!(s1.site.rating_w, Some(4000.0));
+        assert_eq!(s1.site.array_kw, Some(4.4));
+
+        // PUT /settings/savings updates tariff + system cost + grid emission factor.
+        let mut sav_req: SavingsSettings = s1.savings.clone();
+        sav_req.tariff = TariffKind::Flat;
+        sav_req.flat_rate = 6.5;
+        sav_req.capacity_kw = 3.0; // Distinct from 4.4 array_kw -> persisted in tariff_settings.capacity_kw
+        sav_req.system_cost = 250000.0;
+        sav_req.grid_kg_per_kwh = 0.78;
+        let (status, body) = send_json(
+            &state,
+            Method::PUT,
+            "/api/v2/settings/savings",
+            Some(serde_json::to_string(&sav_req).unwrap()),
+            &[("if-match", &format!("\"{}\"", s1.etag))],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let s2: SettingsState = serde_json::from_slice(&body).unwrap();
+        assert_eq!(s2.savings.tariff, TariffKind::Flat);
+        assert_eq!(s2.savings.capacity_kw, 3.0);
+        assert_eq!(s2.savings.grid_kg_per_kwh, 0.78);
+
+        // PUT /settings/impact updates impact fields and syncs co2_kg_per_kwh to config.toml.
+        let impact_req = ImpactPageSettings {
+            grid_kg_per_kwh: 0.65,
+            tree_kg_per_year: 24.0,
+            car_kg_per_km: 0.14,
+        };
+        let (status, body) = send_json(
+            &state,
+            Method::PUT,
+            "/api/v2/settings/impact",
+            Some(serde_json::to_string(&impact_req).unwrap()),
+            &[("if-match", &format!("\"{}\"", s2.etag))],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let s3: SettingsState = serde_json::from_slice(&body).unwrap();
+        assert_eq!(s3.savings.grid_kg_per_kwh, 0.65);
+
+        // Clear optional overrides via PUT /settings/system and PUT /settings/tariff and verify they stay null (do NOT resurrect from startup config).
+        let sys_clear = SystemPageSettings {
+            rating_w: None,
+            array_kw: None,
+            limit_source: None,
+            system_cost: 250000.0,
+            commissioned: None,
+            cleaned: None,
+            snooze_until: None,
+            max_output_kw: None,
+        };
+        let (status, body) = send_json(
+            &state,
+            Method::PUT,
+            "/api/v2/settings/system",
+            Some(serde_json::to_string(&sys_clear).unwrap()),
+            &[("if-match", &format!("\"{}\"", s3.etag))],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let s4: SettingsState = serde_json::from_slice(&body).unwrap();
+        assert_eq!(s4.site.array_kw, None);
+        assert_eq!(s4.site.commissioned, None);
+        assert_eq!(s4.max_output_kw, None);
+
+        let tariff_clear = TariffPageSettings {
+            provider_name: None,
+            tariff: TariffKind::Flat,
+            flat_rate: 6.5,
+            slabs: vec![],
+            cycle_months: 2,
+            cycle_start: "2026-01-01".into(),
+            banked0: 0.0,
+            capacity_kw: Some(3.0),
+            cuf: 0.19,
+            network_rate: 1.1,
+            domestic_share: 1.0,
+            gst: 0.05,
+        };
+        let (status, body) = send_json(
+            &state,
+            Method::PUT,
+            "/api/v2/settings/tariff",
+            Some(serde_json::to_string(&tariff_clear).unwrap()),
+            &[("if-match", &format!("\"{}\"", s4.etag))],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let s5: SettingsState = serde_json::from_slice(&body).unwrap();
+        assert_eq!(s5.provider_name, None);
+
+        let (_status, reg_body) = get(&state, "/api/v2/registry", Some(TOKEN)).await;
+        let reg: Registry = serde_json::from_slice(&reg_body).unwrap();
+        assert_eq!(reg.site.v1.panel_kwp, None);
+        assert_eq!(reg.site.commissioned_on, None);
+        assert_eq!(reg.site.provider_name, None);
+        assert_eq!(reg.site.v1.co2_kg_per_kwh, 0.65);
+
+        let disk_toml = std::fs::read_to_string(&cfg_path).unwrap();
+        let disk_cfg = crate::config::parse(&disk_toml).unwrap();
+        assert_eq!(disk_cfg.site.panel_kwp, None);
+        assert_eq!(disk_cfg.site.commissioned_on, None);
+        assert_eq!(disk_cfg.site.provider_name, None);
+    }
+
+    #[tokio::test]
+    async fn config_sync_rolls_back_on_bad_toml_and_warns_on_read_only_fs() {
+        let cfg_dir = tempfile::tempdir().unwrap();
+        let db_dir = tempfile::tempdir().unwrap();
+        let (cfg_path, state) = state_with_config_dir(cfg_dir.path(), db_dir.path(), "", "");
+
+        // Corrupt config.toml before PUT -> SQLite transaction rolls back and ETag stays "1".
+        std::fs::write(&cfg_path, "not = [valid toml").unwrap();
+        let (status, _) = send_json(
+            &state,
+            Method::PUT,
+            "/api/v2/settings/location",
+            Some(serde_json::to_string(&LocationPageSettings {
+                lat: Some(28.6139),
+                lon: Some(77.2090),
+            })
+            .unwrap()),
+            &[("if-match", "\"1\"")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        let (_, body) = get(&state, "/api/v2/settings", Some(TOKEN)).await;
+        let cur: SettingsState = serde_json::from_slice(&body).unwrap();
+        assert_eq!(cur.etag, "1");
+        assert_eq!(cur.site.lat, Some(12.9716));
+
+        // Restore valid config.toml and verify read-only directory warns rather than returning 500.
+        let (cfg_path, state) = {
+            let cfg_dir2 = tempfile::tempdir().unwrap();
+            let db_dir2 = tempfile::tempdir().unwrap();
+            let (p, s) = state_with_config_dir(cfg_dir2.path(), db_dir2.path(), "", "");
+            // Check location change clears stale solar_windows entries first.
+            let d = NaiveDate::from_ymd_opt(2026, 9, 20).unwrap();
+            state
+                .store
+                .upsert_solar_schedule(
+                    state.live_location_id(),
+                    &[crate::db::SolarDay {
+                        date: d,
+                        sunrise: chrono::NaiveTime::from_hms_opt(6, 15, 0).unwrap(),
+                        sunset: chrono::NaiveTime::from_hms_opt(18, 25, 0).unwrap(),
+                    }],
+                )
+                .unwrap();
+            crate::weather::reload_windows(
+                &state.store,
+                state.live_location_id(),
+                state.config.storage.timezone,
+                &state.solar_windows,
+            )
+            .await
+            .unwrap();
+            let loc_id_before = state.live_location_id();
+
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                // Make config dir read-only; write_rendered_config cannot create temp file there.
+                std::fs::set_permissions(
+                    p.parent().unwrap(),
+                    std::fs::Permissions::from_mode(0o555),
+                )
+                .unwrap();
+                let (status, body) = send_json(
+                    &s,
+                    Method::PUT,
+                    "/api/v2/settings/location",
+                    Some(
+                        serde_json::to_string(&LocationPageSettings {
+                            lat: Some(28.6139),
+                            lon: Some(77.2090),
+                        })
+                        .unwrap(),
+                    ),
+                    &[("if-match", "\"1\"")],
+                )
+                .await;
+                std::fs::set_permissions(
+                    p.parent().unwrap(),
+                    std::fs::Permissions::from_mode(0o755),
+                )
+                .unwrap();
+                assert_eq!(status, StatusCode::OK);
+                let updated: SettingsState = serde_json::from_slice(&body).unwrap();
+                assert_eq!(updated.site.lat, Some(28.6139));
+                assert_ne!(s.live_location_id(), loc_id_before);
+            }
+            drop(cfg_dir2);
+            drop(db_dir2);
+            (p, s)
+        };
+        let _ = (cfg_path, state);
+    }
+
+    #[tokio::test]
+    async fn ledger_cleanings_and_csrf_edge_cases() {
+        let (_folder, state) = test_support::app_state();
+        let (_, body) = get(&state, "/api/v2/settings", Some(TOKEN)).await;
+        let s0: SettingsState = serde_json::from_slice(&body).unwrap();
+
+        // PUT /ledger requires If-Match, validates duplicates & upper neighbours.
+        let good_ledger = LedgerData {
+            readings: vec![
+                MeterReading {
+                    at: "2026-10-01T08:00".into(),
+                    imp: 100.0,
+                    exp: 50.0,
+                },
+                MeterReading {
+                    at: "2026-11-01T08:00".into(),
+                    imp: 120.0,
+                    exp: 80.0,
+                },
+            ],
+            closed: vec![ClosedCycle {
+                start: "2026-10-01".into(),
+                end: "2026-10-31".into(),
+                days: 31,
+                base_at: "2026-10-01T08:00".into(),
+                imp0: 100.0,
+                exp0: 50.0,
+                banked_in: 0.0,
+                banked_out: 10.0,
+                solar: 200.0,
+                used: 180.0,
+                gross: 1000.0,
+                network: 100.0,
+                saved: 900.0,
+                eff: Some(4.5),
+            }],
+            draft: None,
+        };
+
+        let (status, _) = send_json(
+            &state,
+            Method::PUT,
+            "/api/v2/ledger",
+            Some(serde_json::to_string(&good_ledger).unwrap()),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+
+        let (status, body) = send_json(
+            &state,
+            Method::PUT,
+            "/api/v2/ledger",
+            Some(serde_json::to_string(&good_ledger).unwrap()),
+            &[("if-match", &format!("\"{}\"", s0.etag))],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let s1: SettingsState = serde_json::from_slice(&body).unwrap();
+
+        // Upper-neighbour violation when inserting an intermediate reading.
+        let (status, body) = send_json(
+            &state,
+            Method::POST,
+            "/api/v2/ledger/readings",
+            Some(
+                serde_json::to_string(&MeterReading {
+                    at: "2026-10-15T08:00".into(),
+                    imp: 125.0,
+                    exp: 60.0,
+                })
+                .unwrap(),
+            ),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let errs: ValidationErrors = serde_json::from_slice(&body).unwrap();
+        assert_eq!(errs.errors[0].field, "imp");
+
+        // Deleting a missing reading returns 404.
+        let (status, _) = send_json(
+            &state,
+            Method::DELETE,
+            "/api/v2/ledger/readings/2026-10-15T08:00",
+            None,
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // Close cycle with duplicate closed.start fails 422; with valid next reading succeeds.
+        let mut dup_req = CloseCycleRequest {
+            closed: good_ledger.closed[0].clone(),
+            final_reading: MeterReading {
+                at: "2026-11-30T23:55".into(),
+                imp: 130.0,
+                exp: 90.0,
+            },
+            next: Some(MeterReading {
+                at: "2026-12-01T00:05".into(),
+                imp: 131.0,
+                exp: 91.0,
+            }),
+            next_cycle_start: Some("2026-12-01".into()),
+            next_banked0: Some(15.0),
+        };
+        let (status, _) = send_json(
+            &state,
+            Method::POST,
+            "/api/v2/ledger/cycles",
+            Some(serde_json::to_string(&dup_req).unwrap()),
+            &[("if-match", &format!("\"{}\"", s1.etag))],
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        dup_req.closed.start = "2026-11-01".into();
+        dup_req.closed.end = "2026-11-30".into();
+        let (status, body) = send_json(
+            &state,
+            Method::POST,
+            "/api/v2/ledger/cycles",
+            Some(serde_json::to_string(&dup_req).unwrap()),
+            &[("if-match", &format!("\"{}\"", s1.etag))],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let s2: SettingsState = serde_json::from_slice(&body).unwrap();
+        assert_eq!(s2.ledger.readings.len(), 4);
+        assert_eq!(s2.ledger.closed.len(), 2);
+
+        // Cleanings: future date -> 422, upsert updates note -> 201, delete missing -> 404, bad date -> 422.
+        let future = (crate::clock::today(test_support::TIMEZONE) + chrono::Duration::days(10))
+            .to_string();
+        let (status, _) = send_json(
+            &state,
+            Method::POST,
+            "/api/v2/cleanings",
+            Some(serde_json::to_string(&Cleaning { date: future, note: None }).unwrap()),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let today = crate::clock::today(test_support::TIMEZONE).to_string();
+        let (status, _) = send_json(
+            &state,
+            Method::POST,
+            "/api/v2/cleanings",
+            Some(
+                serde_json::to_string(&Cleaning {
+                    date: today.clone(),
+                    note: Some("Updated note".into()),
+                })
+                .unwrap(),
+            ),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+
+        let (status, _) = send_json(
+            &state,
+            Method::DELETE,
+            "/api/v2/cleanings/2020-01-01",
+            None,
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = send_json(
+            &state,
+            Method::DELETE,
+            "/api/v2/cleanings/not-a-date",
+            None,
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // CSRF / Same-origin checks on cookie-authenticated writes & headers.
+        use tower::ServiceExt;
+        let cookie_header = format!("solax_token={TOKEN}");
+
+        // Cookie write without Origin or Sec-Fetch-Site: same-origin -> 403.
+        let req_no_origin = axum::http::Request::builder()
+            .method(Method::DELETE)
+            .uri(format!("/api/v2/cleanings/{today}"))
+            .header("cookie", &cookie_header)
+            .header("host", "localhost:8080")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(
+            crate::api::router(state.clone())
+                .oneshot(req_no_origin)
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // Cookie write with `sec-fetch-site: same-site` -> 403.
+        let req_same_site = axum::http::Request::builder()
+            .method(Method::DELETE)
+            .uri(format!("/api/v2/cleanings/{today}"))
+            .header("cookie", &cookie_header)
+            .header("sec-fetch-site", "same-site")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(
+            crate::api::router(state.clone())
+                .oneshot(req_same_site)
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // Cookie write with non-UTF-8 Origin -> 403.
+        let bad_val = axum::http::HeaderValue::from_bytes(b"http://\xff").unwrap();
+        let req_bad_utf8 = axum::http::Request::builder()
+            .method(Method::DELETE)
+            .uri(format!("/api/v2/cleanings/{today}"))
+            .header("cookie", &cookie_header)
+            .header("host", "localhost:8080")
+            .header(axum::http::header::ORIGIN, bad_val)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(
+            crate::api::router(state.clone())
+                .oneshot(req_bad_utf8)
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // Cookie write with HTTP/2 `:authority` in URI (no Host header) + matching uppercase scheme Origin -> 200.
+        let req_h2_ok = axum::http::Request::builder()
+            .method(Method::DELETE)
+            .uri(format!("https://localhost:8080/api/v2/cleanings/{today}"))
+            .header("cookie", &cookie_header)
+            .header(axum::http::header::ORIGIN, "HTTPS://localhost:8080")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(
+            crate::api::router(state)
+                .oneshot(req_h2_ok)
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+    }
+
+    #[tokio::test]
+    async fn faults_span_midnight_split_on_long_gaps_and_day_uses_solar_schedule() {
+        let (_folder, state) = test_support::app_state();
+        let d1 = NaiveDate::from_ymd_opt(2026, 9, 20).unwrap();
+        let d2 = NaiveDate::from_ymd_opt(2026, 9, 21).unwrap();
+        let ts = |d: NaiveDate, h, m, s| {
+            test_support::TIMEZONE
+                .from_local_datetime(&d.and_hms_opt(h, m, s).unwrap())
+                .unwrap()
+                .timestamp()
+        };
+
+        // Fault 1 spans midnight (gap = 240s <= 600s); gap of 700s starts Fault 2 on d2.
+        for s in [
+            fault_sample(ts(d1, 23, 58, 0), Some("IE02")),
+            fault_sample(ts(d2, 0, 2, 0), Some("IE02")),
+            fault_sample(ts(d2, 0, 13, 40), Some("IE02")), // 700s gap -> separate event
+            fault_sample(ts(d2, 0, 15, 0), None),
+        ] {
+            state.store.insert_sample(s).await.unwrap();
+        }
+
+        let (status, faults_body) = get(
+            &state,
+            "/api/v2/faults?from=2026-09-20&to=2026-09-21",
+            Some(TOKEN),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let events: Vec<FaultEvent> = serde_json::from_slice(&faults_body).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].readings, 2);
+        assert_eq!(events[1].readings, 1);
+
+        let (status, days_body) = get(
+            &state,
+            "/api/v2/days?from=2026-09-20&to=2026-09-21",
+            Some(TOKEN),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let days: Vec<DaySummary> = serde_json::from_slice(&days_body).unwrap();
+        assert_eq!(days[0].fault_events, Some(1));
+        assert_eq!(days[1].fault_events, Some(2));
+
+        // Stored solar_schedule takes precedence in GET /api/v2/day.
+        let rise = chrono::NaiveTime::from_hms_opt(5, 42, 0).unwrap();
+        let set = chrono::NaiveTime::from_hms_opt(18, 17, 0).unwrap();
+        state
+            .store
+            .upsert_solar_schedule(
+                state.live_location_id(),
+                &[crate::db::SolarDay {
+                    date: d1,
+                    sunrise: rise,
+                    sunset: set,
+                }],
+            )
+            .unwrap();
+        let (status, day_body) = get(&state, "/api/v2/day?date=2026-09-20", Some(TOKEN)).await;
+        assert_eq!(status, StatusCode::OK);
+        let day: Day = serde_json::from_slice(&day_body).unwrap();
+        assert_eq!(day.sunrise_at, crate::now::local_moment(test_support::TIMEZONE, d1, rise));
+        assert_eq!(day.sunset_at, crate::now::local_moment(test_support::TIMEZONE, d1, set));
+    }

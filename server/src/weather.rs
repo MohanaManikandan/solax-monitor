@@ -36,7 +36,11 @@ pub fn window_for(windows: &SharedWindows, date: NaiveDate) -> Window {
         .unwrap_or_else(fallback_window)
 }
 
-pub fn load_windows(store: &Store, location_id: i64, timezone: Tz) -> Result<SharedWindows> {
+pub fn load_windows_map(
+    store: &Store,
+    location_id: i64,
+    timezone: Tz,
+) -> Result<BTreeMap<NaiveDate, Window>> {
     let today = clock::today(timezone);
     let mut windows = BTreeMap::new();
     for offset in 0..i64::from(FORECAST_DAYS) {
@@ -50,7 +54,29 @@ pub fn load_windows(store: &Store, location_id: i64, timezone: Tz) -> Result<Sha
             .unwrap_or_else(fallback_window);
         windows.insert(date, window);
     }
-    Ok(Arc::new(RwLock::new(windows)))
+    Ok(windows)
+}
+
+pub fn load_windows(store: &Store, location_id: i64, timezone: Tz) -> Result<SharedWindows> {
+    Ok(Arc::new(RwLock::new(load_windows_map(
+        store,
+        location_id,
+        timezone,
+    )?)))
+}
+
+pub async fn reload_windows(
+    store: &Store,
+    location_id: i64,
+    timezone: Tz,
+    windows: &SharedWindows,
+) -> Result<()> {
+    let store = store.clone();
+    let updated =
+        tokio::task::spawn_blocking(move || load_windows_map(&store, location_id, timezone))
+            .await??;
+    *windows.write().expect("weather schedule lock poisoned") = updated;
+    Ok(())
 }
 
 pub async fn refresh_forever(
@@ -58,6 +84,7 @@ pub async fn refresh_forever(
     live: Arc<RwLock<LiveConfig>>,
     timezone: Tz,
     windows: SharedWindows,
+    notify: Arc<tokio::sync::Notify>,
 ) {
     let client = Client::new();
     loop {
@@ -71,12 +98,15 @@ pub async fn refresh_forever(
                 },
             )
         };
-        let refreshed = match tokio::time::timeout(
+        let fetch_result = tokio::time::timeout(
             Duration::from_secs(20),
             fetch_days(&client, location, timezone),
         )
-        .await
-        {
+        .await;
+        if live.read().unwrap().location_id != location_id {
+            continue;
+        }
+        let refreshed = match fetch_result {
             Err(_) => {
                 tracing::warn!(
                     "Open-Meteo request timed out; using saved schedule or 06:00–19:00 fallback"
@@ -112,9 +142,15 @@ pub async fn refresh_forever(
             },
         };
         if refreshed {
-            tokio::time::sleep_until(next_daily_refresh(timezone)).await;
+            tokio::select! {
+                _ = tokio::time::sleep_until(next_daily_refresh(timezone)) => {}
+                _ = notify.notified() => {}
+            }
         } else {
-            tokio::time::sleep(RETRY_INTERVAL).await;
+            tokio::select! {
+                _ = tokio::time::sleep(RETRY_INTERVAL) => {}
+                _ = notify.notified() => {}
+            }
         }
     }
 }
@@ -127,6 +163,7 @@ pub async fn refresh_weather_forever(
     live: Arc<RwLock<LiveConfig>>,
     timezone: Tz,
     windows: SharedWindows,
+    notify: Arc<tokio::sync::Notify>,
 ) {
     let client = Client::new();
     let mut startup_fetch = true;
@@ -152,10 +189,17 @@ pub async fn refresh_weather_forever(
         let in_solar_window = now.time() >= start && now.time() <= end;
         if startup_fetch || daily_due || in_solar_window {
             startup_fetch = false;
-            match tokio::time::timeout(
+            let fetch_result = tokio::time::timeout(
                 Duration::from_secs(20),
                 fetch_weather(&client, location, timezone, &windows),
-            ).await {
+            )
+            .await;
+            if live.read().unwrap().location_id != location_id {
+                startup_fetch = true;
+                daily_fetch_date = None;
+                continue;
+            }
+            match fetch_result {
                 Ok(Ok(hours)) => match store.upsert_weather_hours(location_id, &hours) {
                     Ok(()) => tracing::info!(rows = hours.len(), "updated hourly weather forecast"),
                     Err(error) => tracing::error!(%error, "could not save hourly weather forecast"),
@@ -163,14 +207,34 @@ pub async fn refresh_weather_forever(
                 Ok(Err(error)) => tracing::warn!(%error, "Open-Meteo weather request failed"),
                 Err(_) => tracing::warn!("Open-Meteo weather request timed out"),
             }
-            if daily_due { daily_fetch_date = Some(today); }
+            if daily_due {
+                daily_fetch_date = Some(today);
+            }
             if in_solar_window {
-                sleep_to_next_hour(timezone).await;
+                tokio::select! {
+                    _ = sleep_to_next_hour(timezone) => {}
+                    _ = notify.notified() => {
+                        startup_fetch = true;
+                        daily_fetch_date = None;
+                    }
+                }
             } else {
-                sleep_to_weather_window(timezone, &windows, daily_time).await;
+                tokio::select! {
+                    _ = sleep_to_weather_window(timezone, &windows, daily_time) => {}
+                    _ = notify.notified() => {
+                        startup_fetch = true;
+                        daily_fetch_date = None;
+                    }
+                }
             }
         } else {
-            sleep_to_weather_window(timezone, &windows, daily_time).await;
+            tokio::select! {
+                _ = sleep_to_weather_window(timezone, &windows, daily_time) => {}
+                _ = notify.notified() => {
+                    startup_fetch = true;
+                    daily_fetch_date = None;
+                }
+            }
         }
     }
 }

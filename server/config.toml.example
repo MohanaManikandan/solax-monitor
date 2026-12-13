@@ -39,6 +39,8 @@ allow_public_address = false
 
 [server]
 bind = "0.0.0.0:8080"
+# Set true to disable all /api/v2 write endpoints (returns 403).
+# read_only = false
 
 # Every request needs this token. Pass it once as ?token=... and it is
 # stored in a cookie. Generate with: openssl rand -hex 16

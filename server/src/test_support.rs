@@ -289,17 +289,20 @@ pub fn app_state() -> (tempfile::TempDir, crate::api::AppState) {
     .expect("the test solar schedule loads");
     let (updates, _) = tokio::sync::broadcast::channel(64);
     let state = crate::api::AppState {
-        config,
+        config: config.clone(),
         config_path: None,
         registry: registry(),
         store,
         live: Arc::new(std::sync::RwLock::new(crate::api::LiveConfig {
             location_id,
+            base: config,
             effective,
         })),
         solar_windows,
         updates,
         curves: crate::projection::CurveCache::default(),
+        settings_lock: Arc::new(tokio::sync::Mutex::new(())),
+        weather_notify: Arc::new(tokio::sync::Notify::new()),
     };
     (folder, state)
 }

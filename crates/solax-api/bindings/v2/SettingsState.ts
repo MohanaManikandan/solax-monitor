@@ -8,4 +8,4 @@ import type { SiteSettings } from "./SiteSettings";
  * Full server-stored settings snapshot returned by `GET /api/v2/settings`
  * and in `412` conflict responses.
  */
-export type SettingsState = { version: number, etag: string, site: SiteSettings, savings: SavingsSettings, ledger: LedgerData, cleanings: Array<Cleaning>, };
+export type SettingsState = { version: number, etag: string, site: SiteSettings, savings: SavingsSettings, ledger: LedgerData, cleanings: Array<Cleaning>, providerName?: string, maxOutputKw?: number, };

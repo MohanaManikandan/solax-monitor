@@ -147,7 +147,7 @@ pub async fn build_now_at(state: &AppState, now: DateTime<Tz>) -> Result<Now> {
     })
 }
 
-fn local_moment(timezone: Tz, date: NaiveDate, time: NaiveTime) -> Option<i64> {
+pub(crate) fn local_moment(timezone: Tz, date: NaiveDate, time: NaiveTime) -> Option<i64> {
     let local = date.and_time(time);
     timezone
         .from_local_datetime(&local)

@@ -367,6 +367,12 @@ pub struct SettingsState {
     pub savings: SavingsSettings,
     pub ledger: LedgerData,
     pub cleanings: Vec<Cleaning>,
+    #[serde(rename = "providerName", default)]
+    #[ts(optional)]
+    pub provider_name: Option<String>,
+    #[serde(rename = "maxOutputKw", default)]
+    #[ts(optional)]
+    pub max_output_kw: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

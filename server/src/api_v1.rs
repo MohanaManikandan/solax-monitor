@@ -7,7 +7,7 @@ use axum::extract::{Query, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{NaiveDate, TimeZone};
+use chrono::NaiveDate;
 use futures_util::stream::{self, Stream};
 use futures_util::StreamExt;
 use serde::Deserialize;
@@ -118,13 +118,14 @@ pub(crate) async fn weather_handler(
     let location_id = state.live_location_id();
     let hours = state
         .store
-        .weather_hours(location_id, from, to)?
+        .weather_hours_async(location_id, from, to)
+        .await?
         .into_iter()
         .map(to_api_weather_hour)
         .collect();
-    let solar = state.store.solar_schedule(location_id, date)?;
-    let sunrise_at = solar.and_then(|day| timezone.from_local_datetime(&date.and_time(day.sunrise)).earliest().map(|time| time.timestamp()));
-    let sunset_at = solar.and_then(|day| timezone.from_local_datetime(&date.and_time(day.sunset)).earliest().map(|time| time.timestamp()));
+    let solar = state.store.solar_schedule_async(location_id, date).await?;
+    let sunrise_at = solar.as_ref().and_then(|day| crate::now::local_moment(timezone, date, day.sunrise));
+    let sunset_at = solar.as_ref().and_then(|day| crate::now::local_moment(timezone, date, day.sunset));
     Ok(Json(solax_api::Weather { date: date.to_string(), sunrise_at, sunset_at, hours }))
 }
 

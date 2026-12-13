@@ -25,9 +25,9 @@ anyhow = "1"
 thiserror = "2"
 futures-util = "0.3"
 open-meteo-rs = "0.3"
+tempfile = "3"
 solax-api = { path = "../crates/solax-api" }
 
 [dev-dependencies]
-tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"

@@ -367,16 +367,16 @@ impl Config {
 pub struct ConfigPatch {
     pub latitude: Option<Option<f64>>,
     pub longitude: Option<Option<f64>>,
-    pub rating_kw: Option<f64>,
-    pub max_output_kw: Option<f64>,
+    pub rating_kw: Option<Option<f64>>,
+    pub max_output_kw: Option<Option<f64>>,
     pub panel_kwp: Option<Option<f64>>,
     pub co2_kg_per_kwh: Option<f64>,
     pub commissioned_on: Option<Option<String>>,
     pub provider_name: Option<Option<String>>,
 }
 
-/// Update `config.toml` in-place while preserving comments and formatting.
-pub fn persist_overrides(path: &Path, patch: &ConfigPatch) -> Result<()> {
+/// Render and validate an updated `config.toml` in memory without writing disk yet.
+pub fn render_overrides(path: &Path, patch: &ConfigPatch) -> Result<(Config, String)> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("reading {} to persist settings", path.display()))?;
     let mut doc: toml_edit::DocumentMut = text
@@ -397,22 +397,62 @@ pub fn persist_overrides(path: &Path, patch: &ConfigPatch) -> Result<()> {
         ensure_table(&mut doc, "weather");
         doc["weather"]["longitude"] = toml_edit::value(lon);
     }
-    if let Some(rating_kw) = patch.rating_kw {
+
+    if let Some(rating) = &patch.rating_kw {
         ensure_table(&mut doc, "inverter");
-        doc["inverter"]["rating_kw"] = toml_edit::value(rating_kw);
-        let current_max = doc["inverter"]
-            .get("max_output_kw")
-            .and_then(|item| item.as_float().or_else(|| item.as_integer().map(|v| v as f64)));
-        if let Some(max_kw) = current_max {
-            if max_kw < rating_kw && patch.max_output_kw.is_none() {
-                doc["inverter"]["max_output_kw"] = toml_edit::value(rating_kw);
+        match rating {
+            Some(rating_kw) => {
+                doc["inverter"]["rating_kw"] = toml_edit::value(*rating_kw);
+                let current_max = doc["inverter"]
+                    .get("max_output_kw")
+                    .and_then(|item| item.as_float().or_else(|| item.as_integer().map(|v| v as f64)));
+                if let Some(max_kw) = current_max {
+                    if max_kw < *rating_kw && patch.max_output_kw.is_none() {
+                        doc["inverter"]["max_output_kw"] = toml_edit::value(*rating_kw);
+                    }
+                }
+            }
+            None => {
+                if let Some(table) = doc["inverter"].as_table_mut() {
+                    table.remove("rating_kw");
+                }
             }
         }
     }
-    if let Some(max_kw) = patch.max_output_kw {
+
+    if let Some(max_out) = &patch.max_output_kw {
         ensure_table(&mut doc, "inverter");
-        doc["inverter"]["max_output_kw"] = toml_edit::value(max_kw);
+        match max_out {
+            Some(max_kw) => doc["inverter"]["max_output_kw"] = toml_edit::value(*max_kw),
+            None => {
+                if let Some(table) = doc["inverter"].as_table_mut() {
+                    table.remove("max_output_kw");
+                }
+            }
+        }
     }
+
+    // Keep an explicit `derated_output_kw` valid relative to the effective limit;
+    // if lowered below it, drop the stale override so the default 75% applies.
+    if let Some(inverter_table) = doc.get_mut("inverter").and_then(|i| i.as_table_mut()) {
+        let effective_rating = inverter_table
+            .get("rating_kw")
+            .and_then(|item| item.as_float().or_else(|| item.as_integer().map(|v| v as f64)))
+            .unwrap_or_else(default_rating_kw);
+        let effective_max = inverter_table
+            .get("max_output_kw")
+            .and_then(|item| item.as_float().or_else(|| item.as_integer().map(|v| v as f64)))
+            .unwrap_or(effective_rating);
+        if let Some(derated) = inverter_table
+            .get("derated_output_kw")
+            .and_then(|item| item.as_float().or_else(|| item.as_integer().map(|v| v as f64)))
+        {
+            if derated >= effective_max {
+                inverter_table.remove("derated_output_kw");
+            }
+        }
+    }
+
     if let Some(panel_kwp) = &patch.panel_kwp {
         ensure_table(&mut doc, "site");
         match panel_kwp {
@@ -452,23 +492,48 @@ pub fn persist_overrides(path: &Path, patch: &ConfigPatch) -> Result<()> {
     }
 
     let rendered = doc.to_string();
-    parse(&rendered).context("validating updated config.toml before write")?;
+    let parsed = parse(&rendered).context("validating updated config.toml before write")?;
+    Ok((parsed, rendered))
+}
+
+/// Atomically write pre-validated `config.toml` contents using a unique temp file.
+pub fn write_rendered_config(path: &Path, rendered: &str) -> Result<()> {
+    use std::io::Write as _;
 
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let tmp = parent.join(format!(
-        ".{}.tmp.{}",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("config.toml"),
-        std::process::id()
-    ));
     let perms = std::fs::metadata(path).ok().map(|m| m.permissions());
-    std::fs::write(&tmp, &rendered)
-        .with_context(|| format!("writing temp config {}", tmp.display()))?;
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".config.toml.tmp.")
+        .tempfile_in(parent)
+        .with_context(|| format!("creating temp config in {}", parent.display()))?;
+    tmp.write_all(rendered.as_bytes())
+        .with_context(|| format!("writing temp config for {}", path.display()))?;
+    tmp.flush()
+        .with_context(|| format!("flushing temp config for {}", path.display()))?;
     if let Some(perms) = perms {
-        let _ = std::fs::set_permissions(&tmp, perms);
+        let _ = std::fs::set_permissions(tmp.path(), perms);
     }
-    std::fs::rename(&tmp, path)
+    tmp.persist(path)
+        .map_err(|e| anyhow::Error::from(e.error))
         .with_context(|| format!("replacing {}", path.display()))?;
     Ok(())
+}
+
+/// Update `config.toml` in-place while preserving comments and formatting.
+#[cfg(test)]
+pub fn persist_overrides(path: &Path, patch: &ConfigPatch) -> Result<Config> {
+    let (parsed, rendered) = render_overrides(path, patch)?;
+    write_rendered_config(path, &rendered)?;
+    Ok(parsed)
+}
+
+/// Whether `err` indicates `config.toml` or its directory is read-only / unwritable.
+pub fn is_read_only_fs_error(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
+            io.kind() == std::io::ErrorKind::PermissionDenied || io.raw_os_error() == Some(30)
+        })
+    })
 }
 
 #[cfg(test)]
