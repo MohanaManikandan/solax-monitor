@@ -79,6 +79,32 @@ pub(crate) async fn now_handler(State(state): State<AppState>) -> Result<Json<so
     Ok(Json(now::build_now(&state).await?))
 }
 
+pub(crate) fn to_api_weather_hour(hour: crate::db::WeatherHour) -> solax_api::WeatherHour {
+    solax_api::WeatherHour {
+        valid_at: hour.valid_at,
+        fetched_at: hour.fetched_at,
+        temperature_c: hour.temperature_c,
+        apparent_temperature_c: hour.apparent_temperature_c,
+        weather_code: hour.weather_code,
+        is_day: hour.is_day,
+        shortwave_radiation_w_m2: hour.shortwave_radiation_w_m2,
+        direct_radiation_w_m2: hour.direct_radiation_w_m2,
+        diffuse_radiation_w_m2: hour.diffuse_radiation_w_m2,
+        uv_index: hour.uv_index,
+        cloud_cover_pct: hour.cloud_cover_pct,
+        cloud_cover_low_pct: hour.cloud_cover_low_pct,
+        cloud_cover_mid_pct: hour.cloud_cover_mid_pct,
+        cloud_cover_high_pct: hour.cloud_cover_high_pct,
+        relative_humidity_pct: hour.relative_humidity_pct,
+        dew_point_c: hour.dew_point_c,
+        wind_speed_kmh: hour.wind_speed_kmh,
+        wind_direction_deg: hour.wind_direction_deg,
+        wind_gusts_kmh: hour.wind_gusts_kmh,
+        precipitation_mm: hour.precipitation_mm,
+        precipitation_probability_pct: hour.precipitation_probability_pct,
+    }
+}
+
 pub(crate) async fn weather_handler(
     State(state): State<AppState>,
     Query(query): Query<DayQuery>,
@@ -89,24 +115,12 @@ pub(crate) async fn weather_handler(
         None => clock::today(timezone),
     };
     let (from, to) = clock::day_bounds(timezone, date);
-    let hours = state.store.weather_hours(state.location_id, from, to)?
-        .into_iter().map(|hour| solax_api::WeatherHour {
-            valid_at: hour.valid_at, fetched_at: hour.fetched_at,
-            temperature_c: hour.temperature_c, apparent_temperature_c: hour.apparent_temperature_c,
-            weather_code: hour.weather_code, is_day: hour.is_day,
-            shortwave_radiation_w_m2: hour.shortwave_radiation_w_m2,
-            direct_radiation_w_m2: hour.direct_radiation_w_m2,
-            diffuse_radiation_w_m2: hour.diffuse_radiation_w_m2, uv_index: hour.uv_index,
-            cloud_cover_pct: hour.cloud_cover_pct,
-            cloud_cover_low_pct: hour.cloud_cover_low_pct,
-            cloud_cover_mid_pct: hour.cloud_cover_mid_pct,
-            cloud_cover_high_pct: hour.cloud_cover_high_pct,
-            relative_humidity_pct: hour.relative_humidity_pct,
-            dew_point_c: hour.dew_point_c, wind_speed_kmh: hour.wind_speed_kmh,
-            wind_direction_deg: hour.wind_direction_deg, wind_gusts_kmh: hour.wind_gusts_kmh,
-            precipitation_mm: hour.precipitation_mm,
-            precipitation_probability_pct: hour.precipitation_probability_pct,
-        }).collect();
+    let hours = state
+        .store
+        .weather_hours(state.location_id, from, to)?
+        .into_iter()
+        .map(to_api_weather_hour)
+        .collect();
     let solar = state.store.solar_schedule(state.location_id, date)?;
     let sunrise_at = solar.and_then(|day| timezone.from_local_datetime(&date.and_time(day.sunrise)).earliest().map(|time| time.timestamp()));
     let sunset_at = solar.and_then(|day| timezone.from_local_datetime(&date.and_time(day.sunset)).earliest().map(|time| time.timestamp()));

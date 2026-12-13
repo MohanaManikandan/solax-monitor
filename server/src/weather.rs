@@ -14,6 +14,8 @@ use crate::config::Weather;
 use crate::db::{SolarDay, Store, WeatherHour};
 
 const RETRY_INTERVAL: Duration = Duration::from_secs(15 * 60);
+/// Fetch today plus up to 7 forecast days ahead.
+const FORECAST_DAYS: u8 = 8;
 
 pub type SharedWindows = Arc<RwLock<BTreeMap<NaiveDate, Window>>>;
 
@@ -35,9 +37,9 @@ pub fn window_for(windows: &SharedWindows, date: NaiveDate) -> Window {
 
 pub fn load_windows(store: &Store, location_id: i64, timezone: Tz) -> Result<SharedWindows> {
     let today = clock::today(timezone);
-    let tomorrow = today + chrono::Duration::days(1);
     let mut windows = BTreeMap::new();
-    for date in [today, tomorrow] {
+    for offset in 0..i64::from(FORECAST_DAYS) {
+        let date = today + chrono::Duration::days(offset);
         let window = store
             .solar_schedule(location_id, date)?
             .map(|day| Window {
@@ -209,18 +211,18 @@ async fn fetch_weather(
         location: Location { lat: location.latitude, lng: location.longitude },
         hourly: VARIABLES.iter().map(|name| (*name).into()).collect(),
         time_zone: Some(timezone.name().into()),
-        forecast_days: Some(2),
+        forecast_days: Some(FORECAST_DAYS),
         ..Default::default()
     };
     let response = client.forecast(options).await.context("requesting hourly Open-Meteo forecast")?;
     let fetched_at = chrono::Utc::now().timestamp();
     let now = chrono::Utc::now().with_timezone(&timezone).date_naive();
-    let dates = [now, now + chrono::Duration::days(1)];
+    let last_date = now + chrono::Duration::days(i64::from(FORECAST_DAYS - 1));
     let mut rows = Vec::new();
     for step in response.hourly.unwrap_or_default() {
         let local = step.datetime;
         let date = local.date();
-        if !dates.contains(&date) { continue; }
+        if date < now || date > last_date { continue; }
         let window = window_for(windows, date);
         if local.time() < floor_hour(window.from) || local.time() > ceil_hour(window.until) { continue; }
         let at = timezone.from_local_datetime(&local).earliest()
@@ -283,7 +285,7 @@ async fn fetch_days(client: &Client, location: Weather, timezone: Tz) -> Result<
         },
         daily: vec!["sunrise".into(), "sunset".into()],
         time_zone: Some(timezone.name().into()),
-        forecast_days: Some(2),
+        forecast_days: Some(FORECAST_DAYS),
         ..Default::default()
     };
     let response = client
@@ -292,10 +294,11 @@ async fn fetch_days(client: &Client, location: Weather, timezone: Tz) -> Result<
         .context("requesting Open-Meteo forecast")?;
     let today = clock::today(timezone);
     let tomorrow = today + chrono::Duration::days(1);
+    let last_date = today + chrono::Duration::days(i64::from(FORECAST_DAYS - 1));
     let mut days = Vec::new();
     for day in response.daily.unwrap_or_default() {
         let date = day.date;
-        if date != today && date != tomorrow {
+        if date < today || date > last_date {
             continue;
         }
         let sunrise = parse_api_time(
@@ -336,7 +339,7 @@ async fn fetch_days(client: &Client, location: Weather, timezone: Tz) -> Result<
         });
     }
     days.sort_by_key(|day| day.date);
-    if days.len() != 2 || days[0].date != today || days[1].date != tomorrow {
+    if !days.iter().any(|day| day.date == today) || !days.iter().any(|day| day.date == tomorrow) {
         bail!("Open-Meteo did not return sunrise and sunset for today and tomorrow");
     }
     Ok(days)

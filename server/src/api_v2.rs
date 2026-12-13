@@ -3,12 +3,20 @@
 //! Shares handlers and core logic with v1 while extending responses and adding
 //! new capabilities without breaking v1 clients.
 
+use std::collections::BTreeMap;
+
 use axum::extract::{Query, State};
+use axum::http::{header, HeaderMap, HeaderValue};
+use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
-use solax_api::v2::{ApiVersion, Day, DaySummary, HistorySpan, Now, Registry, Site};
+use chrono::{Duration, NaiveDate, TimeZone};
+use serde::Deserialize;
+use solax_api::v2::{
+    ApiVersion, Day, DaySummary, ForecastResponse, HistorySpan, Now, Registry, Site, WeatherDay,
+    WeatherDaysResponse,
+};
 
-use chrono::TimeZone;
 use crate::api::{ApiError, AppState};
 use crate::api_v1::{self, DayQuery, DaysQuery};
 use crate::{analytics, clock, now, sun};
@@ -22,6 +30,8 @@ pub fn routes() -> Router<AppState> {
         .route("/days", get(days_handler))
         .route("/curve", get(api_v1::curve_handler))
         .route("/weather", get(api_v1::weather_handler))
+        .route("/weather/days", get(weather_days_handler))
+        .route("/forecast", get(forecast_handler))
         .route("/export", get(crate::api::export_handler))
         .layer(tower_http::compression::CompressionLayer::new());
 
@@ -34,7 +44,12 @@ async fn version_handler(State(state): State<AppState>) -> Json<ApiVersion> {
     Json(ApiVersion {
         api: 2,
         build: env!("CARGO_PKG_VERSION").to_string(),
-        features: vec!["site-facts".to_string(), "sun-times".to_string()],
+        features: vec![
+            "site-facts".to_string(),
+            "sun-times".to_string(),
+            "weather-range".to_string(),
+            "forecast".to_string(),
+        ],
         read_only: state.config.server.read_only,
     })
 }
@@ -124,11 +139,93 @@ async fn days_handler(
     ))
 }
 
+const MAX_FORECAST_DAYS: u32 = 14;
+
+#[derive(Deserialize)]
+struct ForecastQuery {
+    days: Option<u32>,
+}
+
+fn build_weather_days(
+    state: &AppState,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<(Vec<WeatherDay>, Option<i64>), ApiError> {
+    let timezone = state.config.storage.timezone;
+    let (range_start, _) = clock::day_bounds(timezone, from);
+    let (_, range_end) = clock::day_bounds(timezone, to);
+    let rows = state
+        .store
+        .weather_hours(state.location_id, range_start, range_end + 1)?;
+    let mut fetched_at: Option<i64> = None;
+    let mut by_date: BTreeMap<NaiveDate, Vec<solax_api::WeatherHour>> = BTreeMap::new();
+    for row in rows {
+        fetched_at = Some(fetched_at.map_or(row.fetched_at, |cur| cur.max(row.fetched_at)));
+        let Some(dt) = chrono::DateTime::from_timestamp(row.valid_at, 0) else {
+            continue;
+        };
+        let local_date = dt.with_timezone(&timezone).date_naive();
+        by_date
+            .entry(local_date)
+            .or_default()
+            .push(api_v1::to_api_weather_hour(row));
+    }
+    let days = from
+        .iter_days()
+        .take_while(|d| *d <= to)
+        .map(|date| {
+            let hours = by_date.remove(&date).unwrap_or_default();
+            let missing = hours.is_empty();
+            WeatherDay {
+                date: date.to_string(),
+                hours,
+                missing,
+            }
+        })
+        .collect();
+    Ok((days, fetched_at))
+}
+
+async fn weather_days_handler(
+    State(state): State<AppState>,
+    Query(query): Query<DaysQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let (from, to) = api_v1::parse_day_range(&query, analytics::MAX_DAYS_PER_REQUEST)?;
+    let (days, _) = build_weather_days(&state, from, to)?;
+    let mut headers = HeaderMap::new();
+    if to < clock::today(state.config.storage.timezone) {
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=86400"),
+        );
+    }
+    Ok((headers, Json(WeatherDaysResponse { days })))
+}
+
+async fn forecast_handler(
+    State(state): State<AppState>,
+    Query(query): Query<ForecastQuery>,
+) -> Result<Json<ForecastResponse>, ApiError> {
+    let days_count = query.days.unwrap_or(7);
+    if days_count == 0 || days_count > MAX_FORECAST_DAYS {
+        return Err(ApiError::BadRequest(format!(
+            "days must be between 1 and {MAX_FORECAST_DAYS}"
+        )));
+    }
+    let timezone = state.config.storage.timezone;
+    let from = clock::today(timezone) + Duration::days(1);
+    let to = from + Duration::days(i64::from(days_count) - 1);
+    let (days, fetched_at) = build_weather_days(&state, from, to)?;
+    Ok(Json(ForecastResponse { fetched_at, days }))
+}
+
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
-    use chrono::NaiveDate;
-    use solax_api::v2::{ApiVersion, Day, DaySummary, Now, Registry};
+    use chrono::{NaiveDate, TimeZone};
+    use solax_api::v2::{
+        ApiVersion, Day, DaySummary, ForecastResponse, Now, Registry, WeatherDaysResponse,
+    };
 
     use crate::test_support::{self, get, SyntheticDay, TOKEN};
 
@@ -266,5 +363,118 @@ mod tests {
                 readings: 0,
             })
         );
+    }
+
+    #[tokio::test]
+    async fn weather_days_marks_gaps_and_caches_finished_ranges() {
+        use tower::ServiceExt;
+
+        let (_folder, state) = test_support::app_state();
+        let d1 = NaiveDate::from_ymd_opt(2026, 9, 20).unwrap();
+        let d3 = NaiveDate::from_ymd_opt(2026, 9, 22).unwrap();
+        let h1 = test_support::midnight(d1) + 10 * 3600;
+        let h3 = test_support::midnight(d3) + 12 * 3600;
+        state
+            .store
+            .upsert_weather_hours(
+                state.location_id,
+                &[
+                    crate::db::WeatherHour {
+                        valid_at: h1,
+                        temperature_c: Some(28.5),
+                        shortwave_radiation_w_m2: Some(640.0),
+                        ..Default::default()
+                    },
+                    crate::db::WeatherHour {
+                        valid_at: h3,
+                        temperature_c: Some(30.0),
+                        shortwave_radiation_w_m2: Some(710.0),
+                        ..Default::default()
+                    },
+                ],
+            )
+            .unwrap();
+
+        let request = axum::http::Request::builder()
+            .uri("/api/v2/weather/days?from=2026-09-20&to=2026-09-22")
+            .header("x-auth-token", TOKEN)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = crate::api::router(state.clone()).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(axum::http::header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("public, max-age=86400")
+        );
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let res: WeatherDaysResponse = serde_json::from_slice(&body).unwrap();
+        assert_eq!(res.days.len(), 3);
+        assert!(!res.days[0].missing);
+        assert_eq!(res.days[0].hours.len(), 1);
+        assert_eq!(res.days[0].hours[0].temperature_c, Some(28.5));
+        assert!(res.days[1].missing);
+        assert!(res.days[1].hours.is_empty());
+        assert!(!res.days[2].missing);
+        assert_eq!(res.days[2].hours[0].valid_at, h3);
+
+        let today = crate::clock::today(test_support::TIMEZONE);
+        let future_path = format!("/api/v2/weather/days?from={today}&to={today}");
+        let req_today = axum::http::Request::builder()
+            .uri(&future_path)
+            .header("x-auth-token", TOKEN)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp_today = crate::api::router(state.clone()).oneshot(req_today).await.unwrap();
+        assert_eq!(resp_today.status(), StatusCode::OK);
+        assert!(resp_today.headers().get(axum::http::header::CACHE_CONTROL).is_none());
+
+        for bad in [
+            "/api/v2/weather/days?from=2026-09-22&to=2026-09-20",
+            "/api/v2/weather/days?from=2024-01-01&to=2026-09-20",
+        ] {
+            let (status, _) = get(&state, bad, Some(TOKEN)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn forecast_returns_tomorrow_onward_and_validates_days() {
+        let (_folder, state) = test_support::app_state();
+        let today = crate::clock::today(test_support::TIMEZONE);
+        let tomorrow = today + chrono::Duration::days(1);
+        let hour_ts = test_support::TIMEZONE
+            .from_local_datetime(&tomorrow.and_hms_opt(11, 0, 0).unwrap())
+            .unwrap()
+            .timestamp();
+        state
+            .store
+            .upsert_weather_hours(
+                state.location_id,
+                &[crate::db::WeatherHour {
+                    valid_at: hour_ts,
+                    temperature_c: Some(27.0),
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+
+        let (status, body) = get(&state, "/api/v2/forecast?days=7", Some(TOKEN)).await;
+        assert_eq!(status, StatusCode::OK);
+        let forecast: ForecastResponse = serde_json::from_slice(&body).unwrap();
+        assert!(forecast.fetched_at.is_some());
+        assert_eq!(forecast.days.len(), 7);
+        assert_eq!(forecast.days[0].date, tomorrow.to_string());
+        assert!(!forecast.days[0].missing);
+        assert!(forecast.days[1].missing);
+
+        for bad in ["/api/v2/forecast?days=0", "/api/v2/forecast?days=15"] {
+            let (status, _) = get(&state, bad, Some(TOKEN)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+        }
     }
 }
