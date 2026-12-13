@@ -8,9 +8,10 @@ use axum::routing::get;
 use axum::{Json, Router};
 use solax_api::v2::{ApiVersion, Day, DaySummary, HistorySpan, Now, Registry, Site};
 
+use chrono::TimeZone;
 use crate::api::{ApiError, AppState};
 use crate::api_v1::{self, DayQuery, DaysQuery};
-use crate::{analytics, clock, now};
+use crate::{analytics, clock, now, sun};
 
 pub fn routes() -> Router<AppState> {
     let bulk = Router::new()
@@ -33,7 +34,7 @@ async fn version_handler(State(state): State<AppState>) -> Json<ApiVersion> {
     Json(ApiVersion {
         api: 2,
         build: env!("CARGO_PKG_VERSION").to_string(),
-        features: vec!["site-facts".to_string()],
+        features: vec!["site-facts".to_string(), "sun-times".to_string()],
         read_only: state.config.server.read_only,
     })
 }
@@ -80,11 +81,29 @@ async fn day_handler(
     State(state): State<AppState>,
     Query(query): Query<DayQuery>,
 ) -> Result<Json<Day>, ApiError> {
-    let (_, v1) = api_v1::build_day(&state, &query).await?;
+    let (date, v1) = api_v1::build_day(&state, &query).await?;
+    let timezone = state.config.storage.timezone;
+    let (sunrise_at, sunset_at) = match state.store.solar_schedule(state.location_id, date)? {
+        Some(day) => (
+            timezone
+                .from_local_datetime(&date.and_time(day.sunrise))
+                .earliest()
+                .map(|t| t.timestamp()),
+            timezone
+                .from_local_datetime(&date.and_time(day.sunset))
+                .earliest()
+                .map(|t| t.timestamp()),
+        ),
+        None => sun::sun_times(
+            date,
+            state.config.weather.latitude,
+            state.config.weather.longitude,
+        ),
+    };
     Ok(Json(Day {
         v1,
-        sunrise_at: None,
-        sunset_at: None,
+        sunrise_at,
+        sunset_at,
     }))
 }
 
@@ -92,9 +111,9 @@ async fn days_handler(
     State(state): State<AppState>,
     Query(query): Query<DaysQuery>,
 ) -> Result<Json<Vec<DaySummary>>, ApiError> {
-    let (from, to) = api_v1::parse_day_range(&query, analytics::MAX_DAYS_PER_REQUEST)?;
+    let (from, to) = api_v1::parse_day_range(&query, analytics::MAX_DAYS_PER_V2_REQUEST)?;
     let today = clock::today(state.config.storage.timezone);
-    let rows = analytics::day_summaries(&state.store, &state.registry, from, to, today).await?;
+    let rows = analytics::all_day_summaries(&state.store, &state.registry, from, to, today).await?;
     Ok(Json(
         rows.into_iter()
             .map(|v1| DaySummary {
@@ -163,13 +182,41 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         let day: Day = serde_json::from_slice(&day_body).unwrap();
         assert_eq!(day.v1.count, 169);
+        assert!(day.sunrise_at.is_some());
+        assert!(day.sunset_at.is_some());
+        assert!(day.sunrise_at.unwrap() < day.sunset_at.unwrap());
 
         let (status, days_body) =
-            get(&state, "/api/v2/days?from=2026-09-20&to=2026-09-20", Some(TOKEN)).await;
+            get(&state, "/api/v2/days?from=2026-09-19&to=2026-09-21", Some(TOKEN)).await;
         assert_eq!(status, StatusCode::OK);
         let days: Vec<DaySummary> = serde_json::from_slice(&days_body).unwrap();
-        assert_eq!(days.len(), 1);
-        assert_eq!(days[0].v1.date, "2026-09-20");
+        assert_eq!(days.len(), 3);
+        assert_eq!(days[0].v1.date, "2026-09-19");
+        assert_eq!(days[0].v1.samples, 0);
+        assert_eq!(days[0].v1.yield_kwh, None);
+        assert_eq!(days[1].v1.date, "2026-09-20");
+        assert_eq!(days[1].v1.samples, 169);
+        assert_eq!(days[2].v1.date, "2026-09-21");
+        assert_eq!(days[2].v1.samples, 0);
+    }
+
+    #[tokio::test]
+    async fn v2_days_allows_two_years_and_rejects_invalid_ranges() {
+        let (_folder, state) = test_support::app_state();
+        // 731 days (two years) succeeds; 801 days returns 400; from > to returns 400.
+        let (status, body) =
+            get(&state, "/api/v2/days?from=2025-01-01&to=2026-12-31", Some(TOKEN)).await;
+        assert_eq!(status, StatusCode::OK);
+        let days: Vec<DaySummary> = serde_json::from_slice(&body).unwrap();
+        assert_eq!(days.len(), 730);
+
+        for path in [
+            "/api/v2/days?from=2026-09-22&to=2026-09-18",
+            "/api/v2/days?from=2024-01-01&to=2026-09-18",
+        ] {
+            let (status, _) = get(&state, path, Some(TOKEN)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+        }
     }
 
     #[tokio::test]

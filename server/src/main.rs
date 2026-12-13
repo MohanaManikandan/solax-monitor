@@ -12,6 +12,7 @@ mod broadcast;
 mod downsample;
 mod now;
 mod projection;
+mod sun;
 mod weather;
 #[cfg(test)]
 mod test_support;
