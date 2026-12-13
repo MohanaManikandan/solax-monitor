@@ -272,8 +272,14 @@ longitude = 77.5946
 pub fn app_state() -> (tempfile::TempDir, crate::api::AppState) {
     let (folder, store) = store();
     let config = config();
+    store
+        .seed_settings(&config)
+        .expect("the test settings seed");
+    let effective = store
+        .effective_config(&config)
+        .expect("the test effective config loads");
     let location_id = store
-        .ensure_location(config.weather.latitude, config.weather.longitude)
+        .ensure_location(effective.latitude, effective.longitude)
         .expect("the test location is valid");
     let solar_windows = crate::weather::load_windows(
         &store,
@@ -284,9 +290,13 @@ pub fn app_state() -> (tempfile::TempDir, crate::api::AppState) {
     let (updates, _) = tokio::sync::broadcast::channel(64);
     let state = crate::api::AppState {
         config,
+        config_path: None,
         registry: registry(),
         store,
-        location_id,
+        live: Arc::new(std::sync::RwLock::new(crate::api::LiveConfig {
+            location_id,
+            effective,
+        })),
         solar_windows,
         updates,
         curves: crate::projection::CurveCache::default(),

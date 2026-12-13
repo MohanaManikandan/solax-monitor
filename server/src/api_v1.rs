@@ -115,13 +115,14 @@ pub(crate) async fn weather_handler(
         None => clock::today(timezone),
     };
     let (from, to) = clock::day_bounds(timezone, date);
+    let location_id = state.live_location_id();
     let hours = state
         .store
-        .weather_hours(state.location_id, from, to)?
+        .weather_hours(location_id, from, to)?
         .into_iter()
         .map(to_api_weather_hour)
         .collect();
-    let solar = state.store.solar_schedule(state.location_id, date)?;
+    let solar = state.store.solar_schedule(location_id, date)?;
     let sunrise_at = solar.and_then(|day| timezone.from_local_datetime(&date.and_time(day.sunrise)).earliest().map(|time| time.timestamp()));
     let sunset_at = solar.and_then(|day| timezone.from_local_datetime(&date.and_time(day.sunset)).earliest().map(|time| time.timestamp()));
     Ok(Json(solax_api::Weather { date: date.to_string(), sunrise_at, sunset_at, hours }))

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use anyhow::{Context, Result};
 use chrono::{NaiveDate, NaiveTime, Timelike};
@@ -12,8 +12,10 @@ use crate::metrics::{DataSlots, Metric, Peak, Registry};
 
 mod daily;
 mod derating;
+pub mod settings;
 
 pub use daily::DayRaw;
+pub use settings::{EffectiveConfig, SettingsError};
 
 #[derive(Debug, Clone)]
 pub struct Snapshot {
@@ -73,10 +75,10 @@ pub struct Store {
     timezone: Tz,
     path: Arc<std::path::PathBuf>,
     /// The most the inverter delivers, in watts, when known.
-    output_limit: Option<f64>,
+    output_limit: Arc<RwLock<Option<f64>>>,
     /// The output the inverter steps down to when it runs too hot, in
     /// watts, when known.
-    derated_output: Option<f64>,
+    derated_output: Arc<RwLock<Option<f64>>>,
     /// The information block last stored. A reading stores its own only when
     /// it differs, since the inverter repeats the same one on every reading.
     last_information: Arc<Mutex<Option<String>>>,
@@ -270,14 +272,17 @@ impl Store {
         add_weather_columns(&connection)?;
         connection.execute_batch(daily::CREATE_TABLE)?;
         daily::add_missing_columns(&connection).map_err(|error| explain_read_only(error.into(), path))?;
+        connection
+            .execute_batch(settings::CREATE_TABLES)
+            .map_err(|error| explain_read_only(error.into(), path))?;
 
         let store = Self {
             connection: Arc::new(Mutex::new(connection)),
             registry,
             timezone,
             path: Arc::new(path.to_path_buf()),
-            output_limit: None,
-            derated_output: None,
+            output_limit: Arc::new(RwLock::new(None)),
+            derated_output: Arc::new(RwLock::new(None)),
             last_information: Arc::new(Mutex::new(None)),
             ranges: Arc::new(Mutex::new(None)),
         };
@@ -493,16 +498,22 @@ impl Store {
 
     /// The most the inverter delivers, in watts, so day summaries can count
     /// the time spent at that limit.
-    pub fn with_output_limit(mut self, watts: f64) -> Self {
-        self.output_limit = Some(watts);
+    pub fn with_output_limit(self, watts: f64) -> Self {
+        *self.output_limit.write().unwrap() = Some(watts);
         self
     }
 
     /// The output the inverter steps down to when it runs too hot, in
     /// watts, so day summaries can count those steps.
-    pub fn with_derated_output(mut self, watts: f64) -> Self {
-        self.derated_output = Some(watts);
+    pub fn with_derated_output(self, watts: f64) -> Self {
+        *self.derated_output.write().unwrap() = Some(watts);
         self
+    }
+
+    /// Update the output and derating limits across all clones of this store.
+    pub fn set_limits(&self, output_limit_watts: Option<f64>, derated_output_watts: Option<f64>) {
+        *self.output_limit.write().unwrap() = output_limit_watts;
+        *self.derated_output.write().unwrap() = derated_output_watts;
     }
 
     /// Bytes the database takes on disk: the file itself and the
@@ -834,7 +845,7 @@ impl Store {
             output: column(metrics.output),
             panel_voltage: column(metrics.panel_voltage),
             temperature: column(metrics.temperature),
-            level_watts: self.derated_output?,
+            level_watts: (*self.derated_output.read().unwrap())?,
         })
     }
 
@@ -843,7 +854,7 @@ impl Store {
     /// caption. Only a metric measured in watts can be compared with it.
     fn limit_raw(&self) -> Option<i64> {
         let metric = self.registry.limit_metric();
-        let watts = self.output_limit?;
+        let watts = (*self.output_limit.read().unwrap())?;
         if metric.unit != "W" || metric.scale <= 0.0 {
             return None;
         }
@@ -1005,6 +1016,234 @@ impl Store {
             Ok((stored, earliest))
         })
         .await?
+    }
+
+    /// Seed settings tables from `config` on first boot (no-op once seeded).
+    pub fn seed_settings(&self, config: &crate::config::Config) -> Result<()> {
+        let connection = self.connection.lock().unwrap();
+        settings::seed_if_empty(&connection, config, self.timezone)
+    }
+
+    /// Effective runtime configuration with SQLite settings taking precedence over `config`.
+    pub fn effective_config(&self, base: &crate::config::Config) -> Result<EffectiveConfig> {
+        let connection = self.connection.lock().unwrap();
+        settings::load_effective_config(&connection, base)
+    }
+
+    pub async fn settings_state(
+        &self,
+        base: Arc<crate::config::Config>,
+    ) -> Result<solax_api::v2::SettingsState> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let connection = store.connection.lock().unwrap();
+            settings::load_settings_state(&connection, &base)
+        })
+        .await?
+    }
+
+    pub async fn update_site_settings(
+        &self,
+        base: Arc<crate::config::Config>,
+        expected_etag: u64,
+        site: solax_api::v2::SiteSettings,
+    ) -> Result<(solax_api::v2::SettingsState, EffectiveConfig), SettingsError> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = store.connection.lock().unwrap();
+            let today = crate::clock::today(store.timezone);
+            let state = settings::update_site(&mut connection, &base, expected_etag, site, today)?;
+            let eff = settings::load_effective_config(&connection, &base)?;
+            Ok((state, eff))
+        })
+        .await
+        .map_err(|e| SettingsError::Internal(e.into()))?
+    }
+
+    pub async fn update_savings_settings(
+        &self,
+        base: Arc<crate::config::Config>,
+        expected_etag: u64,
+        savings: solax_api::v2::SavingsSettings,
+    ) -> Result<(solax_api::v2::SettingsState, EffectiveConfig), SettingsError> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = store.connection.lock().unwrap();
+            let state = settings::update_savings(&mut connection, &base, expected_etag, savings)?;
+            let eff = settings::load_effective_config(&connection, &base)?;
+            Ok((state, eff))
+        })
+        .await
+        .map_err(|e| SettingsError::Internal(e.into()))?
+    }
+
+    pub async fn update_system_page(
+        &self,
+        base: Arc<crate::config::Config>,
+        expected_etag: u64,
+        page: solax_api::v2::SystemPageSettings,
+    ) -> Result<(solax_api::v2::SettingsState, EffectiveConfig), SettingsError> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = store.connection.lock().unwrap();
+            let today = crate::clock::today(store.timezone);
+            let state =
+                settings::update_system_page(&mut connection, &base, expected_etag, page, today)?;
+            let eff = settings::load_effective_config(&connection, &base)?;
+            Ok((state, eff))
+        })
+        .await
+        .map_err(|e| SettingsError::Internal(e.into()))?
+    }
+
+    pub async fn update_tariff_page(
+        &self,
+        base: Arc<crate::config::Config>,
+        expected_etag: u64,
+        page: solax_api::v2::TariffPageSettings,
+    ) -> Result<(solax_api::v2::SettingsState, EffectiveConfig), SettingsError> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = store.connection.lock().unwrap();
+            let state = settings::update_tariff_page(&mut connection, &base, expected_etag, page)?;
+            let eff = settings::load_effective_config(&connection, &base)?;
+            Ok((state, eff))
+        })
+        .await
+        .map_err(|e| SettingsError::Internal(e.into()))?
+    }
+
+    pub async fn update_impact_page(
+        &self,
+        base: Arc<crate::config::Config>,
+        expected_etag: u64,
+        page: solax_api::v2::ImpactPageSettings,
+    ) -> Result<(solax_api::v2::SettingsState, EffectiveConfig), SettingsError> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = store.connection.lock().unwrap();
+            let state = settings::update_impact_page(&mut connection, &base, expected_etag, page)?;
+            let eff = settings::load_effective_config(&connection, &base)?;
+            Ok((state, eff))
+        })
+        .await
+        .map_err(|e| SettingsError::Internal(e.into()))?
+    }
+
+    pub async fn update_location_page(
+        &self,
+        base: Arc<crate::config::Config>,
+        expected_etag: u64,
+        page: solax_api::v2::LocationPageSettings,
+    ) -> Result<(solax_api::v2::SettingsState, EffectiveConfig), SettingsError> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = store.connection.lock().unwrap();
+            let state =
+                settings::update_location_page(&mut connection, &base, expected_etag, page)?;
+            let eff = settings::load_effective_config(&connection, &base)?;
+            Ok((state, eff))
+        })
+        .await
+        .map_err(|e| SettingsError::Internal(e.into()))?
+    }
+
+    pub async fn ledger_state(&self) -> Result<solax_api::v2::LedgerData> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let connection = store.connection.lock().unwrap();
+            settings::load_ledger(&connection)
+        })
+        .await?
+    }
+
+    pub async fn replace_ledger(
+        &self,
+        ledger: solax_api::v2::LedgerData,
+    ) -> Result<solax_api::v2::LedgerData, SettingsError> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = store.connection.lock().unwrap();
+            settings::replace_ledger(&mut connection, ledger)
+        })
+        .await
+        .map_err(|e| SettingsError::Internal(e.into()))?
+    }
+
+    pub async fn add_meter_reading(
+        &self,
+        reading: solax_api::v2::MeterReading,
+    ) -> Result<solax_api::v2::LedgerData, SettingsError> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = store.connection.lock().unwrap();
+            settings::add_reading(&mut connection, reading)
+        })
+        .await
+        .map_err(|e| SettingsError::Internal(e.into()))?
+    }
+
+    pub async fn delete_meter_reading(
+        &self,
+        at: String,
+    ) -> Result<solax_api::v2::LedgerData, SettingsError> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = store.connection.lock().unwrap();
+            settings::delete_reading(&mut connection, &at)
+        })
+        .await
+        .map_err(|e| SettingsError::Internal(e.into()))?
+    }
+
+    pub async fn close_cycle(
+        &self,
+        base: Arc<crate::config::Config>,
+        req: solax_api::v2::CloseCycleRequest,
+    ) -> Result<solax_api::v2::SettingsState, SettingsError> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = store.connection.lock().unwrap();
+            settings::close_cycle(&mut connection, &base, req)
+        })
+        .await
+        .map_err(|e| SettingsError::Internal(e.into()))?
+    }
+
+    pub async fn cleanings_list(&self) -> Result<Vec<solax_api::v2::Cleaning>> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let connection = store.connection.lock().unwrap();
+            settings::load_cleanings(&connection)
+        })
+        .await?
+    }
+
+    pub async fn upsert_cleaning(
+        &self,
+        cleaning: solax_api::v2::Cleaning,
+    ) -> Result<Vec<solax_api::v2::Cleaning>, SettingsError> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = store.connection.lock().unwrap();
+            let today = crate::clock::today(store.timezone);
+            settings::upsert_cleaning(&mut connection, cleaning, today)
+        })
+        .await
+        .map_err(|e| SettingsError::Internal(e.into()))?
+    }
+
+    pub async fn delete_cleaning(
+        &self,
+        date: String,
+    ) -> Result<Vec<solax_api::v2::Cleaning>, SettingsError> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = store.connection.lock().unwrap();
+            settings::delete_cleaning(&mut connection, &date)
+        })
+        .await
+        .map_err(|e| SettingsError::Internal(e.into()))?
     }
 
 }

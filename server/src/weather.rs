@@ -9,6 +9,7 @@ use chrono::{NaiveDate, NaiveTime, TimeZone, Timelike};
 use chrono_tz::Tz;
 use open_meteo_rs::{forecast, Client, Location};
 
+use crate::api::LiveConfig;
 use crate::clock::{self, Window};
 use crate::config::Weather;
 use crate::db::{SolarDay, Store, WeatherHour};
@@ -54,13 +55,22 @@ pub fn load_windows(store: &Store, location_id: i64, timezone: Tz) -> Result<Sha
 
 pub async fn refresh_forever(
     store: Store,
-    location_id: i64,
-    location: Weather,
+    live: Arc<RwLock<LiveConfig>>,
     timezone: Tz,
     windows: SharedWindows,
 ) {
     let client = Client::new();
     loop {
+        let (location_id, location) = {
+            let guard = live.read().unwrap();
+            (
+                guard.location_id,
+                Weather {
+                    latitude: guard.effective.latitude,
+                    longitude: guard.effective.longitude,
+                },
+            )
+        };
         let refreshed = match tokio::time::timeout(
             Duration::from_secs(20),
             fetch_days(&client, location, timezone),
@@ -114,8 +124,7 @@ pub async fn refresh_forever(
 /// sunrise starts at 05:00 and an 18:15 sunset includes 19:00.
 pub async fn refresh_weather_forever(
     store: Store,
-    location_id: i64,
-    location: Weather,
+    live: Arc<RwLock<LiveConfig>>,
     timezone: Tz,
     windows: SharedWindows,
 ) {
@@ -123,6 +132,16 @@ pub async fn refresh_weather_forever(
     let mut startup_fetch = true;
     let mut daily_fetch_date = None;
     loop {
+        let (location_id, location) = {
+            let guard = live.read().unwrap();
+            (
+                guard.location_id,
+                Weather {
+                    latitude: guard.effective.latitude,
+                    longitude: guard.effective.longitude,
+                },
+            )
+        };
         let now = chrono::Utc::now().with_timezone(&timezone);
         let today = now.date_naive();
         let window = window_for(&windows, today);

@@ -41,6 +41,7 @@ async fn main() -> Result<()> {
         )
         .init();
 
+    let config_path = config::path();
     let config = Arc::new(config::load()?);
     let timezone = config.storage.timezone;
     let registry = Arc::new(metrics::load()?);
@@ -71,39 +72,49 @@ async fn main() -> Result<()> {
         );
     }
 
-    let store = db::Store::open(&config.storage.database_path, registry.clone(), timezone)?
-        .with_output_limit(config.inverter.max_output_kw * 1000.0)
-        .with_derated_output(config.inverter.derated_output_kw * 1000.0);
-    let location_id = store.ensure_location(config.weather.latitude, config.weather.longitude)?;
+    let store = db::Store::open(&config.storage.database_path, registry.clone(), timezone)?;
+    store.seed_settings(&config)?;
+    let effective = store.effective_config(&config)?;
+    let store = store
+        .with_output_limit(effective.max_output_kw * 1000.0)
+        .with_derated_output(effective.derated_output_kw * 1000.0);
+    let location_id = store.ensure_location(effective.latitude, effective.longitude)?;
     let solar_windows = weather::load_windows(&store, location_id, timezone)?;
     let today = clock::today(timezone);
     let initial_window = weather::window_for(&solar_windows, today);
     tracing::info!(
-        latitude = config.weather.latitude,
-        longitude = config.weather.longitude,
+        latitude = effective.latitude,
+        longitude = effective.longitude,
         from = %initial_window.from.format("%H:%M"),
         until = %initial_window.until.format("%H:%M"),
         zone = %timezone.name(),
         "polling according to the solar schedule"
     );
+    let live = Arc::new(std::sync::RwLock::new(api::LiveConfig {
+        location_id,
+        effective,
+    }));
     tokio::spawn(weather::refresh_forever(
         store.clone(),
-        location_id,
-        config.weather,
+        live.clone(),
         timezone,
         solar_windows.clone(),
     ));
     tokio::spawn(weather::refresh_weather_forever(
-        store.clone(), location_id, config.weather, timezone, solar_windows.clone(),
+        store.clone(),
+        live.clone(),
+        timezone,
+        solar_windows.clone(),
     ));
 
     let (updates, _) = tokio::sync::broadcast::channel(64);
 
     let state = api::AppState {
         config: config.clone(),
+        config_path: Some(config_path),
         registry: registry.clone(),
         store: store.clone(),
-        location_id,
+        live,
         solar_windows,
         updates: updates.clone(),
         curves: projection::CurveCache::default(),

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
@@ -362,6 +362,115 @@ impl Config {
     }
 }
 
+/// Overrides written back to `config.toml` when edited via `/api/v2/settings`.
+#[derive(Debug, Default, Clone)]
+pub struct ConfigPatch {
+    pub latitude: Option<Option<f64>>,
+    pub longitude: Option<Option<f64>>,
+    pub rating_kw: Option<f64>,
+    pub max_output_kw: Option<f64>,
+    pub panel_kwp: Option<Option<f64>>,
+    pub co2_kg_per_kwh: Option<f64>,
+    pub commissioned_on: Option<Option<String>>,
+    pub provider_name: Option<Option<String>>,
+}
+
+/// Update `config.toml` in-place while preserving comments and formatting.
+pub fn persist_overrides(path: &Path, patch: &ConfigPatch) -> Result<()> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("reading {} to persist settings", path.display()))?;
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .with_context(|| format!("parsing {} as TOML", path.display()))?;
+
+    let ensure_table = |doc: &mut toml_edit::DocumentMut, name: &str| {
+        if !doc.contains_key(name) {
+            doc[name] = toml_edit::Item::Table(toml_edit::Table::new());
+        }
+    };
+
+    if let Some(Some(lat)) = patch.latitude {
+        ensure_table(&mut doc, "weather");
+        doc["weather"]["latitude"] = toml_edit::value(lat);
+    }
+    if let Some(Some(lon)) = patch.longitude {
+        ensure_table(&mut doc, "weather");
+        doc["weather"]["longitude"] = toml_edit::value(lon);
+    }
+    if let Some(rating_kw) = patch.rating_kw {
+        ensure_table(&mut doc, "inverter");
+        doc["inverter"]["rating_kw"] = toml_edit::value(rating_kw);
+        let current_max = doc["inverter"]
+            .get("max_output_kw")
+            .and_then(|item| item.as_float().or_else(|| item.as_integer().map(|v| v as f64)));
+        if let Some(max_kw) = current_max {
+            if max_kw < rating_kw && patch.max_output_kw.is_none() {
+                doc["inverter"]["max_output_kw"] = toml_edit::value(rating_kw);
+            }
+        }
+    }
+    if let Some(max_kw) = patch.max_output_kw {
+        ensure_table(&mut doc, "inverter");
+        doc["inverter"]["max_output_kw"] = toml_edit::value(max_kw);
+    }
+    if let Some(panel_kwp) = &patch.panel_kwp {
+        ensure_table(&mut doc, "site");
+        match panel_kwp {
+            Some(kwp) => doc["site"]["panel_kwp"] = toml_edit::value(*kwp),
+            None => {
+                if let Some(table) = doc["site"].as_table_mut() {
+                    table.remove("panel_kwp");
+                }
+            }
+        }
+    }
+    if let Some(co2) = patch.co2_kg_per_kwh {
+        ensure_table(&mut doc, "site");
+        doc["site"]["co2_kg_per_kwh"] = toml_edit::value(co2);
+    }
+    if let Some(commissioned) = &patch.commissioned_on {
+        ensure_table(&mut doc, "site");
+        match commissioned {
+            Some(date) => doc["site"]["commissioned_on"] = toml_edit::value(date.as_str()),
+            None => {
+                if let Some(table) = doc["site"].as_table_mut() {
+                    table.remove("commissioned_on");
+                }
+            }
+        }
+    }
+    if let Some(provider) = &patch.provider_name {
+        ensure_table(&mut doc, "site");
+        match provider {
+            Some(name) => doc["site"]["provider_name"] = toml_edit::value(name.as_str()),
+            None => {
+                if let Some(table) = doc["site"].as_table_mut() {
+                    table.remove("provider_name");
+                }
+            }
+        }
+    }
+
+    let rendered = doc.to_string();
+    parse(&rendered).context("validating updated config.toml before write")?;
+
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let tmp = parent.join(format!(
+        ".{}.tmp.{}",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("config.toml"),
+        std::process::id()
+    ));
+    let perms = std::fs::metadata(path).ok().map(|m| m.permissions());
+    std::fs::write(&tmp, &rendered)
+        .with_context(|| format!("writing temp config {}", tmp.display()))?;
+    if let Some(perms) = perms {
+        let _ = std::fs::set_permissions(&tmp, perms);
+    }
+    std::fs::rename(&tmp, path)
+        .with_context(|| format!("replacing {}", path.display()))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,5 +586,35 @@ longitude = 77.5946
 
         let empty_provider = format!("{MINIMAL}\n[site]\nprovider_name = \"  \"\n");
         assert!(format!("{:#}", parse(&empty_provider).unwrap_err()).contains("site.provider_name"));
+    }
+
+    #[test]
+    fn persist_overrides_updates_toml_preserving_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let raw = format!("# Keep this comment\n{MINIMAL}");
+        std::fs::write(&path, raw).unwrap();
+
+        persist_overrides(
+            &path,
+            &ConfigPatch {
+                latitude: Some(Some(13.0827)),
+                longitude: Some(Some(80.2707)),
+                panel_kwp: Some(Some(3.665)),
+                commissioned_on: Some(Some("2025-05-18".into())),
+                provider_name: Some(Some("TNEB".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let updated = std::fs::read_to_string(&path).unwrap();
+        assert!(updated.contains("# Keep this comment"));
+        let reparsed = parse(&updated).unwrap();
+        assert_eq!(reparsed.weather.latitude, 13.0827);
+        assert_eq!(reparsed.weather.longitude, 80.2707);
+        assert_eq!(reparsed.site.panel_kwp, Some(3.665));
+        assert_eq!(reparsed.site.commissioned_on.as_deref(), Some("2025-05-18"));
+        assert_eq!(reparsed.site.provider_name.as_deref(), Some("TNEB"));
     }
 }

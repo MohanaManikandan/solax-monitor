@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
 
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
@@ -21,15 +22,32 @@ use crate::metrics::{fault_code_label, run_mode_label, Registry};
 
 const COOKIE_NAME: &str = "solax_token";
 
+#[derive(Clone, Debug)]
+pub struct LiveConfig {
+    pub location_id: i64,
+    pub effective: crate::db::EffectiveConfig,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
+    pub config_path: Option<PathBuf>,
     pub registry: Arc<Registry>,
     pub store: Store,
-    pub location_id: i64,
-    pub solar_windows: Arc<std::sync::RwLock<BTreeMap<NaiveDate, Window>>>,
+    pub live: Arc<RwLock<LiveConfig>>,
+    pub solar_windows: Arc<RwLock<BTreeMap<NaiveDate, Window>>>,
     pub updates: broadcast::Sender<Arc<solax_api::LiveEvent>>,
     pub curves: crate::projection::CurveCache,
+}
+
+impl AppState {
+    pub fn live_config(&self) -> LiveConfig {
+        self.live.read().unwrap().clone()
+    }
+
+    pub fn live_location_id(&self) -> i64 {
+        self.live.read().unwrap().location_id
+    }
 }
 
 /// The built screens. Missing until the UI has been built once, in which
@@ -48,7 +66,7 @@ pub fn router(state: AppState) -> Router {
 
     let protected = page
         .nest("/api/v1", crate::api_v1::routes())
-        .nest("/api/v2", crate::api_v2::routes())
+        .nest("/api/v2", crate::api_v2::routes(state.clone()))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             require_token,
