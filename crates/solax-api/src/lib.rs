@@ -10,6 +10,7 @@ mod now;
 mod projection;
 mod reading;
 mod registry;
+pub mod v2;
 mod weather;
 
 pub use curve::Curve;

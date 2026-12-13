@@ -48,6 +48,7 @@ pub fn router(state: AppState) -> Router {
 
     let protected = page
         .nest("/api/v1", crate::api_v1::routes())
+        .nest("/api/v2", crate::api_v2::routes())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             require_token,

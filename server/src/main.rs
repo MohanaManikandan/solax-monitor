@@ -7,6 +7,7 @@ mod metrics;
 
 mod analytics;
 mod api_v1;
+mod api_v2;
 mod broadcast;
 mod downsample;
 mod now;
