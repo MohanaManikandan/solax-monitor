@@ -60,7 +60,7 @@ impl AppState {
 /// The built screens. Missing until the UI has been built once, in which
 /// case the page answers 404 and the API still works.
 #[derive(rust_embed::Embed)]
-#[folder = "../ui/dist/"]
+#[folder = "../ui-v2/dist/"]
 #[allow_missing = true]
 struct Assets;
 

@@ -76,16 +76,16 @@ The frontend has a self-contained demo mode backed entirely by deterministic syn
 To run the demo locally:
 
 ```sh
-cd ui
+cd ui-v2
 VITE_DEMO_MODE=true npm run dev
 ```
 
 ## Developing
 
-The server serves the frontend from `ui/dist`, so build it first:
+The server serves the frontend from `ui-v2/dist`, so build it first:
 
 ```sh
-cd ui && npm ci && npm run build
+cd ui-v2 && npm ci && npm run build
 ```
 
 Then run the development server against a **copy** of the database:
@@ -101,7 +101,7 @@ It listens on `http://127.0.0.1:8081/?token=change-me` and uses a development co
 
 **Never point the development server at the live database.** Each server version reconciles the generated columns to its own metrics registry at start-up, and two servers must never run against the same database file.
 
-While working on the frontend, run `npm run dev` in `ui/`. Vite serves the screens with live reloading and proxies API requests to the development server.
+While working on the frontend, run `npm run dev` in `ui-v2/`. Vite serves the screens with live reloading and proxies API requests to the development server.
 
 ## Checks
 
@@ -114,7 +114,7 @@ cargo test --workspace
 Run the frontend checks and tests:
 
 ```sh
-cd ui
+cd ui-v2
 npm run check
 npm test
 ```
