@@ -44,6 +44,8 @@ pub struct Server {
     #[serde(default = "default_bind")]
     pub bind: String,
     pub token: String,
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -58,6 +60,10 @@ pub struct Site {
     pub co2_kg_per_kwh: f64,
     /// The panels' combined peak power, when known.
     pub panel_kwp: Option<f64>,
+    /// Commissioning date (`YYYY-MM-DD`), when configured.
+    pub commissioned_on: Option<String>,
+    /// Electricity utility/provider display name, when configured.
+    pub provider_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -136,6 +142,10 @@ struct SiteTable {
     /// The panels' combined peak power, which specific yield divides by.
     #[serde(default)]
     panel_kwp: Option<f64>,
+    #[serde(default)]
+    commissioned_on: Option<String>,
+    #[serde(default)]
+    provider_name: Option<String>,
 }
 
 impl Default for SiteTable {
@@ -143,6 +153,8 @@ impl Default for SiteTable {
         Self {
             co2_kg_per_kwh: default_co2_kg_per_kwh(),
             panel_kwp: None,
+            commissioned_on: None,
+            provider_name: None,
         }
     }
 }
@@ -217,6 +229,8 @@ impl ConfigFile {
             site: Site {
                 co2_kg_per_kwh: self.site.co2_kg_per_kwh,
                 panel_kwp: self.site.panel_kwp,
+                commissioned_on: self.site.commissioned_on,
+                provider_name: self.site.provider_name.map(|s| s.trim().to_string()),
             },
             weather: Weather {
                 latitude: self.weather.latitude,
@@ -322,6 +336,16 @@ impl Config {
         if let Some(kwp) = self.site.panel_kwp {
             if !(kwp > 0.0) || !kwp.is_finite() {
                 bail!("site.panel_kwp must be a number above zero");
+            }
+        }
+        if let Some(date) = &self.site.commissioned_on {
+            if chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err() {
+                bail!("site.commissioned_on {date:?} must be YYYY-MM-DD");
+            }
+        }
+        if let Some(provider) = &self.site.provider_name {
+            if provider.trim().is_empty() {
+                bail!("site.provider_name must not be empty when set");
             }
         }
         if !self.weather.latitude.is_finite()
@@ -439,5 +463,19 @@ longitude = 77.5946
         let text = format!("{MINIMAL}\n[site]\nco2_kg_per_kwh = -1.0\n");
         let error = parse(&text).unwrap_err();
         assert!(format!("{error:#}").contains("site.co2_kg_per_kwh"), "{error:#}");
+    }
+
+    #[test]
+    fn site_commissioned_on_and_provider_name_validate() {
+        let valid = format!("{MINIMAL}\n[site]\ncommissioned_on = \"2025-05-18\"\nprovider_name = \"TNEB\"\n");
+        let parsed = parse(&valid).unwrap();
+        assert_eq!(parsed.site.commissioned_on.as_deref(), Some("2025-05-18"));
+        assert_eq!(parsed.site.provider_name.as_deref(), Some("TNEB"));
+
+        let bad_date = format!("{MINIMAL}\n[site]\ncommissioned_on = \"18-05-2025\"\n");
+        assert!(format!("{:#}", parse(&bad_date).unwrap_err()).contains("site.commissioned_on"));
+
+        let empty_provider = format!("{MINIMAL}\n[site]\nprovider_name = \"  \"\n");
+        assert!(format!("{:#}", parse(&empty_provider).unwrap_err()).contains("site.provider_name"));
     }
 }

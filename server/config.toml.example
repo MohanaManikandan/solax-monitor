@@ -62,3 +62,9 @@ co2_kg_per_kwh = 0.71
 # 610 Wp panels and one 615 Wp make 3.665 kWp. Leave out to divide by the
 # inverter's rating instead.
 panel_kwp = 3.665
+
+# Date the installation was commissioned (YYYY-MM-DD), shown on Home.
+# commissioned_on = "2025-05-18"
+
+# Electricity utility / provider label shown read-only on Tariff settings.
+# provider_name = "TNEB"

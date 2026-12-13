@@ -993,6 +993,20 @@ impl Store {
         .await?
     }
 
+    /// Total reading count and earliest reading timestamp across the store.
+    pub async fn history_span(&self) -> Result<(i64, Option<i64>)> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let connection = store.connection.lock().unwrap();
+            let stored: i64 =
+                connection.query_row("SELECT COUNT(*) FROM samples", [], |row| row.get(0))?;
+            let earliest: Option<i64> =
+                connection.query_row("SELECT MIN(ts) FROM samples", [], |row| row.get(0))?;
+            Ok((stored, earliest))
+        })
+        .await?
+    }
+
 }
 
 #[derive(Debug, Clone)]

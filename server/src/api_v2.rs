@@ -6,7 +6,7 @@
 use axum::extract::{Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use solax_api::v2::{ApiVersion, Day, DaySummary, Now, Registry, Site};
+use solax_api::v2::{ApiVersion, Day, DaySummary, HistorySpan, Now, Registry, Site};
 
 use crate::api::{ApiError, AppState};
 use crate::api_v1::{self, DayQuery, DaysQuery};
@@ -29,34 +29,51 @@ pub fn routes() -> Router<AppState> {
     bulk.merge(live)
 }
 
-async fn version_handler() -> Json<ApiVersion> {
+async fn version_handler(State(state): State<AppState>) -> Json<ApiVersion> {
     Json(ApiVersion {
         api: 2,
         build: env!("CARGO_PKG_VERSION").to_string(),
-        features: Vec::new(),
-        read_only: false,
+        features: vec!["site-facts".to_string()],
+        read_only: state.config.server.read_only,
     })
 }
 
-async fn registry_handler(State(state): State<AppState>) -> Json<Registry> {
+fn history_span(timezone: chrono_tz::Tz, stored: i64, earliest: Option<i64>) -> HistorySpan {
+    let since = earliest.and_then(|ts| {
+        chrono::DateTime::from_timestamp(ts, 0)
+            .map(|utc| utc.with_timezone(&timezone).date_naive().to_string())
+    });
+    HistorySpan {
+        since,
+        readings: stored.max(0) as u64,
+    }
+}
+
+async fn registry_handler(State(state): State<AppState>) -> Result<Json<Registry>, ApiError> {
     let v1 = api_v1::build_registry(&state);
-    Json(Registry {
+    let (stored, earliest) = state.store.history_span().await?;
+    Ok(Json(Registry {
         roles: v1.roles,
         metrics: v1.metrics,
         site: Site {
             v1: v1.site,
-            latitude: None,
-            longitude: None,
-            commissioned_on: None,
-            provider_name: None,
-            history: None,
+            latitude: Some(state.config.weather.latitude),
+            longitude: Some(state.config.weather.longitude),
+            commissioned_on: state.config.site.commissioned_on.clone(),
+            provider_name: state.config.site.provider_name.clone(),
+            history: Some(history_span(state.config.storage.timezone, stored, earliest)),
         },
-    })
+    }))
 }
 
 async fn now_handler(State(state): State<AppState>) -> Result<Json<Now>, ApiError> {
     let v1 = now::build_now(&state).await?;
-    Ok(Json(Now { v1, history: None }))
+    let history = Some(history_span(
+        state.config.storage.timezone,
+        v1.stored,
+        v1.earliest,
+    ));
+    Ok(Json(Now { v1, history }))
 }
 
 async fn day_handler(
@@ -126,11 +143,21 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         let registry: Registry = serde_json::from_slice(&reg_body).unwrap();
         assert_eq!(registry.site.v1.inverter_serial, "XM-TEST");
+        assert_eq!(registry.site.latitude, Some(12.9716));
+        assert_eq!(registry.site.longitude, Some(77.5946));
+        assert_eq!(
+            registry.site.history,
+            Some(solax_api::v2::HistorySpan {
+                since: Some("2026-09-20".into()),
+                readings: 169,
+            })
+        );
 
         let (status, now_body) = get(&state, "/api/v2/now", Some(TOKEN)).await;
         assert_eq!(status, StatusCode::OK);
         let now: Now = serde_json::from_slice(&now_body).unwrap();
         assert_eq!(now.v1.stored, 169);
+        assert_eq!(now.history, registry.site.history);
 
         let (status, day_body) = get(&state, "/api/v2/day?date=2026-09-20", Some(TOKEN)).await;
         assert_eq!(status, StatusCode::OK);
@@ -161,5 +188,36 @@ mod tests {
         let frame = body.frame().await.unwrap().unwrap();
         let text = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
         assert!(text.starts_with(r#"data: {"type":"poller""#), "{text}");
+    }
+
+    #[tokio::test]
+    async fn registry_carries_configured_site_facts_and_empty_history() {
+        let (folder, state) = test_support::app_state();
+        let mut cfg = (*state.config).clone();
+        cfg.site.commissioned_on = Some("2025-05-18".into());
+        cfg.site.provider_name = Some("TNEB".into());
+        cfg.server.read_only = true;
+        let state = crate::api::AppState {
+            config: std::sync::Arc::new(cfg),
+            ..state
+        };
+        let _keep = folder;
+
+        let (_, ver_body) = get(&state, "/api/v2/version", Some(TOKEN)).await;
+        let version: ApiVersion = serde_json::from_slice(&ver_body).unwrap();
+        assert!(version.read_only);
+        assert!(version.features.contains(&"site-facts".to_string()));
+
+        let (_, reg_body) = get(&state, "/api/v2/registry", Some(TOKEN)).await;
+        let registry: Registry = serde_json::from_slice(&reg_body).unwrap();
+        assert_eq!(registry.site.commissioned_on.as_deref(), Some("2025-05-18"));
+        assert_eq!(registry.site.provider_name.as_deref(), Some("TNEB"));
+        assert_eq!(
+            registry.site.history,
+            Some(solax_api::v2::HistorySpan {
+                since: None,
+                readings: 0,
+            })
+        );
     }
 }
