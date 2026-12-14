@@ -270,7 +270,7 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
       if (demo && !seeded && ledger.data.readings.length === 0) {
         seeded = true;
         const sample = demoLedger(rows, tariffNow(), store.today);
-        shared.patchSavings({ banked0: sample.banked0 }, false);
+        void shared.patchSavings({ banked0: sample.banked0 }, false);
         ledger.data = sample.data;
       }
     } catch (failure) {
@@ -487,7 +487,7 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
     target.hidden = message === null;
     target.textContent = message ?? "";
   };
-  b<HTMLFormElement>("addForm").addEventListener("submit", (event) => {
+  b<HTMLFormElement>("addForm").addEventListener("submit", async (event) => {
     event.preventDefault();
     const imp = parseNumber(impInput.value);
     const exp = parseNumber(expInput.value);
@@ -499,7 +499,7 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
       showError(addError, `That is before this cycle began on ${dayMonthOf(tariffNow().cycleStart)}. Change the cycle start in Settings if it is wrong.`);
       return;
     }
-    const failure = ledger.add({ at: atInput.value, imp, exp });
+    const failure = await ledger.add({ at: atInput.value, imp, exp });
     showError(addError, failure);
     if (!failure) {
       impInput.value = "";
@@ -508,22 +508,26 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
       void reloadIfNeeded();
     }
   });
-  b("readings").addEventListener("click", (event) => {
+  b("readings").addEventListener("click", async (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-remove]");
     if (!button?.dataset.remove) return;
-    if (window.confirm(`Remove the reading from ${stampLabel(button.dataset.remove)}?`)) ledger.remove(button.dataset.remove);
+    if (window.confirm(`Remove the reading from ${stampLabel(button.dataset.remove)}?`)) {
+      const failure = await ledger.remove(button.dataset.remove);
+      showError(addError, failure);
+    }
   });
 
   // Closing the cycle.
   for (const field of [cAt, cImp, cExp]) field.addEventListener("input", paintClose);
-  b("draftBtn").addEventListener("click", () => {
-    ledger.setDraft({ at: cAt.value, imp: cImp.value, exp: cExp.value });
-    showError(closeError, null);
+  b("draftBtn").addEventListener("click", async () => {
+    const failure = await ledger.setDraft({ at: cAt.value, imp: cImp.value, exp: cExp.value });
+    showError(closeError, failure);
+    if (failure) return;
     const button = b("draftBtn");
     button.textContent = "Draft saved";
     window.setTimeout(() => (button.textContent = "Save as draft"), 1600);
   });
-  b("closeBtn").addEventListener("click", () => {
+  b("closeBtn").addEventListener("click", async () => {
     if (!model || !input) return;
     const reading = readClose(true);
     if (typeof reading === "string" || reading === null) {
@@ -538,10 +542,13 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
     if (!window.confirm(`Close ${model.label} and start the cycle that begins ${dayMonthOf(preview.nextStart)}?`)) return;
     const nextAt: Stamp = `${preview.nextStart}T00:00`;
     const next = nextAt > reading.at ? { at: nextAt, imp: reading.imp, exp: reading.exp } : null;
-    const failure = ledger.commitClose(preview.closed, reading, next);
+    const nextBanked0 = Math.round(preview.figures.bankedEnd);
+    const failure = await ledger.commitClose(preview.closed, reading, next, preview.nextStart, nextBanked0);
     showError(closeError, failure);
     if (failure) return;
-    shared.patchSavings({ cycleStart: preview.nextStart, banked0: Math.round(preview.figures.bankedEnd) });
+    if (demo || !store.transport.closeCycle) {
+      await shared.patchSavings({ cycleStart: preview.nextStart, banked0: nextBanked0 });
+    }
     cImp.value = "";
     cExp.value = "";
     cAt.value = "";

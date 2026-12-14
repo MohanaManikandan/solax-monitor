@@ -253,12 +253,12 @@ export function mountHealth(store: Store, data: HealthData, settings: SettingsSt
     paintCharts();
   }
 
-  b("mark").addEventListener("click", () => {
-    settings.commit({ app: { ...settings.app, cleaned: store.today, snoozeUntil: null }, savings: settings.savings });
+  b("mark").addEventListener("click", async () => {
+    await settings.commit({ app: { ...settings.app, cleaned: store.today, snoozeUntil: null }, savings: settings.savings });
     void load();
   });
   b("snooze").addEventListener("click", () => {
-    settings.commit({ app: { ...settings.app, snoozeUntil: addDays(store.today, 7) }, savings: settings.savings });
+    void settings.commit({ app: { ...settings.app, snoozeUntil: addDays(store.today, 7) }, savings: settings.savings });
   });
 
   const openDay = (date: string | undefined) => {

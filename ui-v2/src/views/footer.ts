@@ -51,7 +51,8 @@ export function mountFooter(store: Store): { el: HTMLElement; update(): void; sh
   const paintLink = () => {
     paintWords();
     if (period) {
-      csv.href = "#";
+      csv.download = period.name;
+      csv.href = store.transport.exportRangeUrl ? store.transport.exportRangeUrl(period.from, period.to, "day") : "#";
       return;
     }
     csv.download = `solax-${store.selected}.csv`;
@@ -63,10 +64,13 @@ export function mountFooter(store: Store): { el: HTMLElement; update(): void; sh
     csvDay.parentElement?.setAttribute("data-period", period ? "1" : "0");
     csvDay.textContent = period ? `this ${period.noun}` : store.isToday() ? "today" : store.selected;
   };
-  // Today's file is built fresh when it is asked for. A month or a year is made here from the daily figures.
   csv.addEventListener("click", (event) => {
     if (!period) {
       csv.href = store.transport.exportUrl(store.selected, true);
+      return;
+    }
+    if (store.transport.exportRangeUrl) {
+      csv.href = store.transport.exportRangeUrl(period.from, period.to, "day");
       return;
     }
     event.preventDefault();
