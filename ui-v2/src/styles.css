@@ -552,8 +552,6 @@ hr { height: 1px; border: 0; background: var(--line); }
   .tabbtn[aria-current="page"] { background: var(--seg); color: var(--t1); font-weight: 600; }
   .tabbtn svg { width: 1.25rem; height: 1.25rem; }
   body { padding-bottom: 5.5rem; }
-  body[data-screen="settings"] { padding-bottom: 0; }
-  body[data-screen="settings"] .tabbar { display: none; }
 }
 
 /* Fingers need bigger targets than pointers do. */
@@ -1025,6 +1023,8 @@ a.iconbtn { text-decoration: none; }
 }
 
 @media (max-width: 480px) {
+  .st[data-view="section"] { padding-bottom: 5rem; }
+  .st-save { bottom: calc(4.5625rem + env(safe-area-inset-bottom, 0px)); padding-bottom: 0.75rem; }
   .st-btns .st-btn { flex: 1 1 100%; }
 }
 
