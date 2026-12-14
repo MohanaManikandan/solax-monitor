@@ -22,7 +22,7 @@ Compared to the legacy v1 interface (`../ui/`), UI v2 is a ground-up redesign fo
 
 Every view shares a persistent header and footer:
 
-* **Top Header:** Brand title (`SolaX Monitor · Local network · polling every 5 s`), primary navigation (**Home**, **Month**, **Year**, **Savings**, **Readings**, **Health**), sunrise/sunset pill on wide screens, live freshness indicator (`Live · X s ago` or `Asleep · resumes ...`), **Share a snapshot** button (camera icon on desktop), **Hide/Show identifiers** toggle (eye icon), and **Settings** button.
+* **Top Header:** Brand title (`SolaX Monitor · Local network · polling every 5 s`), primary navigation (**Home**, **Month**, **Year**, **Savings**, **Readings**, **Health**), sunrise/sunset pill on wide screens, live freshness indicator (`Live · X s ago` or `Asleep · resumes ...`, collapsed to a crescent moon icon on narrow screens), **Share a snapshot** button (camera icon on desktop), **Hide/Show identifiers** toggle (eye icon), and **Settings** button.
 * **Footer:** Displays the inverter serial (masked in privacy mode), firmware version, API version, history start date, reading count, SQLite storage size, and a **context-aware CSV export link** (`Download today as CSV`, `Download this month as CSV`, or `Download this year as CSV` backed by `/api/v2/export`).
 
 ## Page-by-Page Guide
@@ -81,8 +81,8 @@ Record utility meter registers, inspect cycle energy balances, and close each bi
 
 ![Readings screen in dark theme](../docs/images/ui-v2-readings.png)
 
-* **Meter Readings Ledger:** Log import/export meter readings (validated monotonically on both client and server) to track running `SOLAR MADE` and `USED AT HOME` (`solar + import delta - export delta`) totals and per-reading deltas.
-* **Past Cycles:** Displays `Consumed`, `Exported`, and `Self-used` kWh columns for active and closed cycles alongside a subtitle showing saved, networking, and banked figures backed by persisted `impEnd`/`expEnd` registers in SQLite.
+* **Meter Readings Ledger:** Log import/export meter readings (validated monotonically on both client and server) to track running `SOLAR MADE` and `TOTAL CONSUMPTION` (`solar + import delta - export delta`) totals and per-reading deltas.
+* **Past Cycles:** Displays `Imported`, `Exported`, `Solar made`, and `Self-used` kWh columns for active and closed cycles alongside a subtitle showing saved, networking, and banked figures backed by persisted `impEnd`/`expEnd` registers in SQLite.
 * **Close This Cycle:** Previews banked units carried over and final cycle bill, supports **Save as draft**, and commits final readings and closing balances atomically via **Close cycle and start next**.
 * **Networking Charges:** Shows CUF-based domestic networking charges (`round(capacity kW × 24 × CUF × days) × rate × share`, with GST included when configured > 0%).
 
