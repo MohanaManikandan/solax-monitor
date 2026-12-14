@@ -153,7 +153,7 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
             <p class="sv-err" role="alert" data-b="addError" hidden></p>
             <div class="sv-note">The inverter only sees solar. Read the TNEB meter now and then and enter import and export here, and the app works out what you used.<span class="sm"> <b>TNEB nets the units against each other and carries any surplus forward as units. It never pays cash for exported units</b>, so surplus is shown as banked units, not rupees.</span></div>
             <div class="sv-scroll">
-              <div class="sv-rt head"><span>Reading</span><span class="r">Import</span><span class="r">Export</span><span class="r solar">Solar made</span><span class="r"><span class="lg">Used at home</span><span class="sm">Used</span></span></div>
+              <div class="sv-rt head"><span>Reading</span><span class="r">Import</span><span class="r">Export</span><span class="r solar">Solar made</span><span class="r"><span class="lg">Total Consumption</span><span class="sm">Used</span></span></div>
               <div data-b="readings"></div>
               <p class="sv-small sv-gapnote" data-b="solarNote" hidden></p>
             </div>
