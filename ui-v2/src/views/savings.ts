@@ -210,7 +210,7 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
       <div class="sv-charts">
         <section class="card sv-mc" aria-label="Savings by month"><div class="sv-ch"><h2>Savings by month</h2><span class="sv-small" data-b="saveSub"></span></div><div class="sv-plot" data-b="saveChart"></div><span class="sv-small sv-foot" data-b="saveNote"></span></section>
         <section class="card sv-mc" aria-label="Electricity consumption by month"><div class="sv-ch"><h2>Electricity consumption</h2><span class="sv-small" data-b="useSub"></span></div><div class="sv-plot" data-b="useChart"></div><span class="sv-small sv-foot"><span class="lg">Total home use, solar and grid together. </span><span class="sm">Everything your home used, solar and grid together. </span><span data-b="useNote"></span></span></section>
-        <section class="card sv-mc" aria-label="Self-consumed solar by month"><div class="sv-ch"><h2>Self-consumed solar</h2><span class="sv-small">Solar used at home · kWh a month</span></div><div class="sv-plot" data-b="selfChart"></div><span class="sv-small sv-foot"><span class="lg">Solar used directly. </span><span class="sm">Solar you used directly. </span>The rest was exported and banked.</span></section>
+        <section class="card sv-mc" aria-label="Self-consumed solar by month"><div class="sv-ch"><h2>Self-consumed solar</h2><span class="sv-small">kWh a month</span></div><div class="sv-plot" data-b="selfChart"></div><span class="sv-small sv-foot"><span class="lg">Solar used directly. </span><span class="sm">Solar you used directly. </span>The rest was exported and banked.</span></section>
       </div>
     </div>`);
 
