@@ -210,7 +210,7 @@ hr { height: 1px; border: 0; background: var(--line); }
   align-items: center;
   gap: 0.5rem;
   min-height: 2.25rem;
-  padding: 0 1.1rem;
+  padding: 0 0.95rem;
   border-radius: 999px;
   color: var(--t2);
   font-size: 0.875rem;
