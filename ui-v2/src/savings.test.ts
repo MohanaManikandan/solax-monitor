@@ -45,13 +45,19 @@ test("slab bills, the ladder and the networking charge", () => {
   expect(slabBill(1011, settings.slabs)).toBeCloseTo(6722.05, 1);
   expect(slabBill(100, settings.slabs)).toBe(0);
   const net = networking(settings, 61);
-  expect(net.units).toBeCloseTo(1014.6, 1);
-  expect(net.total).toBeCloseTo(380.7, 0);
+  expect(net.units).toBe(1015);
+  expect(net.total).toBeCloseTo(324.8, 1);
+  const net3kw = networking({ ...settings, capacityKw: 3, cuf: 0.21, networkRate: 1.6, gst: 0 }, 61);
+  expect(net3kw.units).toBe(922);
+  expect(net3kw.total).toBeCloseTo(295.04, 2);
+  expect(networking({ ...settings, capacityKw: 3, cuf: 0.21, networkRate: 1.6, gst: 0 }, 59).total).toBeCloseTo(285.44, 2);
+  expect(networking({ ...settings, capacityKw: 3, cuf: 0.21, networkRate: 1.6, gst: 0 }, 29).total).toBeCloseTo(140.16, 2);
   const rows = ladder(1011, 1011, settings.slabs);
   expect(rows[0].range).toBe("1,001–1,011");
   expect(rows.reduce((sum, r) => sum + r.offset, 0)).toBeCloseTo(911, 5);
   expect(ladder(1011, 5, settings.slabs).filter((r) => r.offset > 0)).toHaveLength(1);
   expect(networkRows(net)).not.toMatch(/NaN|undefined/);
+  expect(networkRows(net3kw)).not.toContain("GST");
 });
 
 test("readings must not run backwards", () => {

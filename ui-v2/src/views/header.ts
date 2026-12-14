@@ -57,7 +57,11 @@ const TABS: Array<[string, string, boolean]> = [
   ["health", "Health", true],
 ];
 
-export function mountHeader(store: Store, settings: SettingsStore): { el: HTMLElement; update(): void; tick(): void; setScreen(name: string): void } {
+export function mountHeader(
+  store: Store,
+  settings: SettingsStore,
+  onSnapshot?: () => void,
+): { el: HTMLElement; update(): void; tick(): void; setScreen(name: string): void } {
   const el = html(`
     <header class="topbar">
       <div class="brand">
@@ -75,6 +79,7 @@ export function mountHeader(store: Store, settings: SettingsStore): { el: HTMLEl
           <span class="sunmark set" title="Sunset">${icon("sunset", 18)}<time data-b="set"></time></span>
         </div>
         <div class="pill" data-b="link" data-kind="idle" role="status"><span class="dot"></span><span data-b="linkText">Connecting</span></div>
+        <button type="button" class="iconbtn snap-hdr-btn" data-b="snapshot" aria-label="Share a snapshot" title="Share a snapshot">${icon("camera", 18)}</button>
         <button type="button" class="iconbtn" data-b="privacy"></button>
         <a class="iconbtn" data-tab="settings" href="#/settings" aria-label="Settings" title="Settings">${icon("sliders", 18)}</a>
       </div>
@@ -89,7 +94,10 @@ export function mountHeader(store: Store, settings: SettingsStore): { el: HTMLEl
   const link = bound(el, "link");
   const linkText = bound(el, "linkText");
   const toggle = bound<HTMLButtonElement>(el, "privacy");
+  const snapBtn = bound<HTMLButtonElement>(el, "snapshot");
   subtitle.textContent = `Local network · polling every ${store.cfg.intervalSeconds} s`;
+
+  snapBtn.addEventListener("click", () => onSnapshot?.());
 
   const paintPrivacy = () => {
     toggle.innerHTML = icon(privacy.hidden ? "eyeOff" : "eye", 18);

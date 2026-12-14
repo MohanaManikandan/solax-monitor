@@ -8,9 +8,10 @@ export type Stops = [string, string, string, string];
 
 const FALLBACK: Stops = ["#5b8def", "#3ccfc0", "#f5d33d", "#f5973d"];
 
-export function readStops(): Stops {
+export function readStops(root?: Element | null): Stops {
   if (typeof document === "undefined") return FALLBACK;
-  const style = getComputedStyle(document.documentElement);
+  const target = root ?? document.documentElement;
+  const style = getComputedStyle(target);
   return FALLBACK.map((fallback, index) => style.getPropertyValue(`--r${index}`).trim() || fallback) as Stops;
 }
 

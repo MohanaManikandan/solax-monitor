@@ -193,7 +193,7 @@ pub fn seed_if_empty(connection: &Connection, config: &Config, timezone: Tz) -> 
         "INSERT INTO tariff_settings (
             id, provider_name, tariff_type, flat_rate, cycle_months, cycle_start,
             banked0, capacity_kw, cuf, network_rate, domestic_share, gst
-         ) VALUES (1, ?1, 'slabs', 6.5, 2, ?2, 0.0, NULL, 0.21, 1.59, 0.2, 0.18)",
+         ) VALUES (1, ?1, 'slabs', 6.5, 2, ?2, 0.0, NULL, 0.21, 1.6, 0.2, 0.0)",
         params![config.site.provider_name, cycle_start],
     )?;
     for (idx, (up_to, rate)) in DEFAULT_SLABS.iter().enumerate() {

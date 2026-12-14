@@ -398,7 +398,7 @@ export function mountMonth(store: Store, data: MonthData): MonthView {
   const redraw = () => paintCharts();
   if (typeof ResizeObserver === "function") new ResizeObserver(redraw).observe(dailyEl);
   onThemeChange(() => {
-    stops = readStops();
+    stops = readStops(el);
     paintCharts();
   });
 
@@ -408,7 +408,7 @@ export function mountMonth(store: Store, data: MonthData): MonthView {
       visible = true;
       el.hidden = false;
       const wanted = target ?? monthOf(store.today);
-      stops = readStops();
+      stops = readStops(el);
       if (wanted !== month || loadedFor !== `${wanted}|${store.today}`) {
         month = wanted;
         void load();
@@ -422,6 +422,7 @@ export function mountMonth(store: Store, data: MonthData): MonthView {
     },
     update() {
       if (!visible) return;
+      stops = readStops(el);
       // A new day, or the first sight of today, changes what the month holds.
       if (loadedFor !== `${month}|${store.today}`) void load();
       else if (status === "ready") {
