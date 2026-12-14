@@ -645,8 +645,7 @@ export class DemoTransport implements Transport {
   }
 
   weather(date: string): Promise<Weather> {
-    const hours = Array.from({ length: 15 }, (_, index) => {
-      const hour = index + 5;
+    const hours = Array.from({ length: 24 }, (_, hour) => {
       const daylight = Math.max(0, Math.sin(((hour - 6) / 12) * Math.PI));
       return {
         valid_at: localTime(date, hour), fetched_at: Math.floor(Date.now() / 1000),

@@ -210,7 +210,7 @@ hr { height: 1px; border: 0; background: var(--line); }
   align-items: center;
   gap: 0.5rem;
   min-height: 2.25rem;
-  padding: 0 1.1rem;
+  padding: 0 0.95rem;
   border-radius: 999px;
   color: var(--t2);
   font-size: 0.875rem;
@@ -241,6 +241,9 @@ hr { height: 1px; border: 0; background: var(--line); }
 .sunmark.rise svg { color: var(--solarT); }
 .sunmark.set svg { color: var(--heat); }
 .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--t3); }
+.sleepico { display: none; }
+.pill[data-sleep="true"] .dot { display: none; }
+.pill[data-sleep="true"] .sleepico { display: inline-flex; color: var(--t2); }
 .pill[data-kind="ok"] .dot { background: var(--ok); }
 .pill[data-kind="ok"] { color: var(--t1); }
 .pill[data-kind="warn"] .dot { background: var(--warn); }
@@ -532,6 +535,11 @@ hr { height: 1px; border: 0; background: var(--line); }
   .cmp { grid-template-columns: 3.4rem minmax(0, 1fr) 3.6rem; }
 }
 
+@media (max-width: 520px) {
+  .status .pill[data-sleep="true"] { display: grid; place-items: center; flex: none; width: 2.25rem; height: 2.25rem; padding: 0; border-radius: 0.65rem; }
+  .status .pill[data-sleep="true"] [data-b="linkText"] { display: none; }
+}
+
 .tabbar { display: none; }
 @media (max-width: 480px) {
   .status { gap: 0.5rem; }
@@ -544,13 +552,11 @@ hr { height: 1px; border: 0; background: var(--line); }
   .tabbtn[aria-current="page"] { background: var(--seg); color: var(--t1); font-weight: 600; }
   .tabbtn svg { width: 1.25rem; height: 1.25rem; }
   body { padding-bottom: 5.5rem; }
-  body[data-screen="settings"] { padding-bottom: 0; }
-  body[data-screen="settings"] .tabbar { display: none; }
 }
 
 /* Fingers need bigger targets than pointers do. */
 @media (pointer: coarse) {
-  .iconbtn, .datebtn, .textbtn, .seg button { min-height: 2.75rem; min-width: 2.75rem; }
+  .iconbtn, .datebtn, .textbtn, .seg button, .status .pill[data-sleep="true"] { min-height: 2.75rem; min-width: 2.75rem; }
   .seg button { height: 2.5rem; }
 }
 
@@ -648,7 +654,7 @@ hr { height: 1px; border: 0; background: var(--line); }
 
 @media (min-width: 1100px) {
   .month { gap: 1rem; grid-template-columns: minmax(23.75rem, 27.5rem) minmax(0, 1fr); grid-template-rows: auto 1fr; grid-template-areas: "summary charts" "tiles charts"; }
-  .m-tiles { align-self: stretch; }
+  .m-tiles, .m-charts { align-self: stretch; }
 }
 @media (max-width: 1099px) {
   .month { grid-template-areas: "summary" "charts" "tiles"; }
@@ -794,8 +800,8 @@ hr { height: 1px; border: 0; background: var(--line); }
 .sv-scroll { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; scrollbar-color: var(--line) transparent; scrollbar-gutter: stable; scrollbar-width: thin; }
 .sv-scroll > * { flex: none; }
 .sv-rt, .sv-pt { display: grid; align-items: center; border-top: 1px solid var(--line); font-size: 0.875rem; line-height: 1.3; }
-.sv-rt { grid-template-columns: minmax(0, 1.3fr) repeat(4, 6.875rem); gap: 0.5rem; min-height: 3.5rem; }
-.sv-pt { grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); gap: 0.3rem 0.625rem; min-height: 3.625rem; padding: 0.625rem 0; }
+.sv-rt { grid-template-columns: minmax(0, 1.3fr) repeat(3, minmax(0, 0.95fr)) 8.25rem; gap: 0.5rem; min-height: 3.5rem; }
+.sv-pt { grid-template-columns: minmax(0, 1.45fr) repeat(4, minmax(0, 1fr)); gap: 0.3rem 0.5rem; min-height: 3.625rem; padding: 0.625rem 0; }
 .sv-rt.head, .sv-pt.head { position: sticky; top: 0; z-index: 1; min-height: 0; padding: 0 0 0.25rem; border: 0; background: var(--s1); color: var(--t3); font-size: 0.6875rem; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; }
 .sv-pt.head { padding: 0 0 0.5rem; }
 .sv-rt small { color: var(--t3); font-size: 0.6875rem; }
@@ -853,7 +859,8 @@ hr { height: 1px; border: 0; background: var(--line); }
   .sv-form, .sv-fields { grid-template-columns: minmax(0, 1fr); }
   .sv-rt { grid-template-columns: minmax(0, 1fr) repeat(3, 3.25rem); gap: 0.375rem; min-height: 3.25rem; }
   .sv-rt .solar { display: none; }
-  .sv-pt { grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)); gap: 0.3rem 0.5rem; }
+  .sv-pt { grid-template-columns: minmax(6.75rem, 1.3fr) repeat(4, minmax(0, 1fr)); gap: 0.3rem 0.375rem; }
+  .sv-pcn { white-space: normal; }
   .sv-pay .sv-payrow .sv-small { display: none; }
   .sv-pay .sv-split.row { display: flex; }
   .sv-mc { flex: none; width: 100%; }
@@ -861,8 +868,8 @@ hr { height: 1px; border: 0; background: var(--line); }
 @media (max-width: 899px) {
   .sv-impact { flex-direction: column; align-items: stretch; padding: 1.5rem; }
   .sv-imphead { flex-direction: row; flex-wrap: wrap; align-items: baseline; justify-content: space-between; }
-  .sv-imp { grid-template-areas: "ico lab num"; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 0.625rem; padding: 0.875rem 1rem; border: 1px solid var(--line); border-radius: 0.875rem; background: var(--s2); }
-  .sv-impnum { font-size: 1.625rem; }
+  .sv-imp { grid-template-areas: "ico num" "ico lab"; grid-template-columns: auto minmax(0, 1fr); column-gap: 0.75rem; row-gap: 0.125rem; padding: 0.875rem 1rem; border: 1px solid var(--line); border-radius: 0.875rem; background: var(--s2); }
+  .sv-impnum { font-size: 1.5rem; }
   .sv-impl { font-size: 0.875rem; white-space: normal; }
   .sv-factors { margin: 0; order: 9; line-height: 1.5; }
 }
@@ -1016,6 +1023,8 @@ a.iconbtn { text-decoration: none; }
 }
 
 @media (max-width: 480px) {
+  .st[data-view="section"] { padding-bottom: 5rem; }
+  .st-save { bottom: calc(4.5625rem + env(safe-area-inset-bottom, 0px)); padding-bottom: 0.75rem; }
   .st-btns .st-btn { flex: 1 1 100%; }
 }
 
@@ -1197,11 +1206,10 @@ a.iconbtn { text-decoration: none; }
 /* Savings and Meter readings are separate pages over one model. */
 .sv[data-page="savings"] .sv-b { display: none; }
 .sv[data-page="readings"] > :not(.sv-head):not(.sv-b) { display: none; }
-@media (max-width: 899px) {
-  .sv-meter { height: 36rem; overflow: hidden; }
-  .sv-meter .sv-scroll { flex: 1; min-height: 0; overflow-y: auto; }
-  .sv-past { height: auto; max-height: 26rem; overflow: hidden; }
-  .sv-past .sv-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+@media (max-width: 1099px) {
+  .sv-meter, .sv-past { height: auto; max-height: none; overflow: visible; }
+  .sv-meter .sv-scroll { max-height: 22rem; min-height: 0; overflow-y: auto; }
+  .sv-past .sv-scroll { max-height: 18rem; min-height: 0; overflow-y: auto; }
 }
 
 /* Bars take their time so a rise or fall in output can be seen, with a sweep that shows the direction. */
