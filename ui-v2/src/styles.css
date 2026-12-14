@@ -1216,6 +1216,15 @@ a.iconbtn { text-decoration: none; }
 .grow .g-area, .grow .g-line, .grow .ghosted-line { transform-box: fill-box; transform-origin: 50% 100%; animation: chart-grow 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .grow .g-dot { animation: dot-pulse 0.7s ease-out; }
 
+/* Bars take their time so a rise or fall in output can be seen, with a sweep that shows the direction. */
+.fill, .gfill { transition: width 1.8s cubic-bezier(0.25, 0.8, 0.25, 1); position: relative; overflow: hidden; }
+.fill::after, .gfill::after { content: ""; position: absolute; inset: 0; opacity: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent); background-size: 40% 100%; background-repeat: no-repeat; }
+[data-dir="up"] > .fill::after, [data-dir="up"] > .gfill::after { opacity: 1; animation: sweep-up 1.2s ease-out 2; }
+[data-dir="down"] > .fill::after, [data-dir="down"] > .gfill::after { opacity: 1; animation: sweep-down 1.2s ease-out 2; }
+@keyframes sweep-up { from { background-position: -50% 0; } to { background-position: 160% 0; } }
+@keyframes sweep-down { from { background-position: 160% 0; } to { background-position: -50% 0; } }
+@media (prefers-reduced-motion: reduce) { .fill::after, .gfill::after { animation: none !important; } }
+
 /* ---------- Snapshot modal / sheet ---------- */
 button.st-row { width: 100%; background: none; border-inline: 0; border-bottom: 0; text-align: left; font: inherit; cursor: pointer; }
 button.st-row:first-child { border-top: 0; }
