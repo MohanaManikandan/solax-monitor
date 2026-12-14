@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use anyhow::{Context, Result};
 use chrono::{NaiveDate, NaiveTime, Timelike};
@@ -12,8 +12,10 @@ use crate::metrics::{DataSlots, Metric, Peak, Registry};
 
 mod daily;
 mod derating;
+pub mod settings;
 
 pub use daily::DayRaw;
+pub use settings::{EffectiveConfig, SettingsCommit, SettingsError};
 
 #[derive(Debug, Clone)]
 pub struct Snapshot {
@@ -73,10 +75,10 @@ pub struct Store {
     timezone: Tz,
     path: Arc<std::path::PathBuf>,
     /// The most the inverter delivers, in watts, when known.
-    output_limit: Option<f64>,
+    output_limit: Arc<RwLock<Option<f64>>>,
     /// The output the inverter steps down to when it runs too hot, in
     /// watts, when known.
-    derated_output: Option<f64>,
+    derated_output: Arc<RwLock<Option<f64>>>,
     /// The information block last stored. A reading stores its own only when
     /// it differs, since the inverter repeats the same one on every reading.
     last_information: Arc<Mutex<Option<String>>>,
@@ -265,19 +267,28 @@ impl Store {
                 precipitation_mm REAL,
                 precipitation_probability_pct REAL,
                 PRIMARY KEY (location_id, valid_at)
+             ) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS weather_finalised_days (
+                location_id  INTEGER NOT NULL REFERENCES inverter_locations(id),
+                local_date   TEXT NOT NULL,
+                finalised_at INTEGER NOT NULL,
+                PRIMARY KEY (location_id, local_date)
              ) WITHOUT ROWID;",
         )?;
         add_weather_columns(&connection)?;
         connection.execute_batch(daily::CREATE_TABLE)?;
         daily::add_missing_columns(&connection).map_err(|error| explain_read_only(error.into(), path))?;
+        connection
+            .execute_batch(settings::CREATE_TABLES)
+            .map_err(|error| explain_read_only(error.into(), path))?;
 
         let store = Self {
             connection: Arc::new(Mutex::new(connection)),
             registry,
             timezone,
             path: Arc::new(path.to_path_buf()),
-            output_limit: None,
-            derated_output: None,
+            output_limit: Arc::new(RwLock::new(None)),
+            derated_output: Arc::new(RwLock::new(None)),
             last_information: Arc::new(Mutex::new(None)),
             ranges: Arc::new(Mutex::new(None)),
         };
@@ -293,48 +304,47 @@ impl Store {
         Ok(store)
     }
 
+    fn with_read_connection<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let ranges = self.ranges.lock().unwrap();
+        if let Some(connection) = ranges.as_ref() {
+            return f(connection);
+        }
+        drop(ranges);
+        let connection = self.connection.lock().unwrap();
+        f(&connection)
+    }
+
+    async fn run_blocking<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Store) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || f(&store)).await?
+    }
+
     /// Resolve the configured inverter location to a stable key. Config is
     /// authoritative, so changing coordinates or timezone selects a new row.
     pub fn ensure_location(&self, latitude: f64, longitude: f64) -> Result<i64> {
         let connection = self.connection.lock().unwrap();
-        connection.execute(
-            "INSERT INTO inverter_locations (latitude, longitude, timezone)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT (latitude, longitude, timezone) DO NOTHING",
-            params![latitude, longitude, self.timezone.name()],
-        )?;
-        let id = connection.query_row(
-            "SELECT id FROM inverter_locations
-             WHERE latitude = ?1 AND longitude = ?2 AND timezone = ?3",
-            params![latitude, longitude, self.timezone.name()],
-            |row| row.get(0),
-        )?;
-        // Keep location and solar rows when config.toml switches locations;
-        // schedule history is also used by the planned historical views.
-        Ok(id)
+        ensure_location_in(&connection, latitude, longitude, self.timezone)
+    }
+
+    pub async fn ensure_location_async(&self, latitude: f64, longitude: f64) -> Result<i64> {
+        self.run_blocking(move |store| store.ensure_location(latitude, longitude))
+            .await
     }
 
     pub fn solar_schedule(&self, location_id: i64, date: NaiveDate) -> Result<Option<SolarDay>> {
-        let connection = self.connection.lock().unwrap();
-        let times = connection
-            .query_row(
-                "SELECT sunrise, sunset FROM solar_schedule
-                 WHERE location_id = ?1 AND local_date = ?2",
-                params![location_id, date.to_string()],
-                |row| Ok((row.get::<_, u32>(0)?, row.get::<_, u32>(1)?)),
-            )
-            .optional()?;
-        times
-            .map(|(sunrise, sunset)| {
-                Ok(SolarDay {
-                    date,
-                    sunrise: NaiveTime::from_num_seconds_from_midnight_opt(sunrise, 0)
-                        .context("stored sunrise is outside a local day")?,
-                    sunset: NaiveTime::from_num_seconds_from_midnight_opt(sunset, 0)
-                        .context("stored sunset is outside a local day")?,
-                })
-            })
-            .transpose()
+        self.with_read_connection(|connection| solar_schedule_in(connection, location_id, date))
+    }
+
+    pub async fn solar_schedule_async(
+        &self,
+        location_id: i64,
+        date: NaiveDate,
+    ) -> Result<Option<SolarDay>> {
+        self.run_blocking(move |store| store.solar_schedule(location_id, date))
+            .await
     }
 
     /// Atomically store the returned dates, retaining earlier dates for
@@ -365,14 +375,22 @@ impl Store {
         Ok(())
     }
 
-    /// Save the latest forecast for each valid hour. Rows from earlier dates
-    /// remain available for historical weather views.
+    /// Save hourly weather, skipping any local date already marked finalised.
     pub fn upsert_weather_hours(&self, location_id: i64, hours: &[WeatherHour]) -> Result<()> {
-        if hours.is_empty() { return Ok(()); }
+        if hours.is_empty() {
+            return Ok(());
+        }
         let mut connection = self.connection.lock().unwrap();
         let transaction = connection.transaction()?;
+        let finalised = finalised_dates_in(&transaction, location_id)?;
         let fetched_at = chrono::Utc::now().timestamp();
         for hour in hours {
+            if let Some(dt) = chrono::DateTime::from_timestamp(hour.valid_at, 0) {
+                let date = dt.with_timezone(&self.timezone).date_naive();
+                if finalised.contains(&date) {
+                    continue;
+                }
+            }
             transaction.execute(
                 "INSERT INTO weather_hourly (
                     location_id, valid_at, fetched_at, temperature_c, apparent_temperature_c,
@@ -413,31 +431,53 @@ impl Store {
         Ok(())
     }
 
-    pub fn weather_hours(&self, location_id: i64, from: i64, to: i64) -> Result<Vec<WeatherHour>> {
+    pub fn mark_weather_day_finalised(
+        &self,
+        location_id: i64,
+        date: NaiveDate,
+        finalised_at: i64,
+    ) -> Result<()> {
         let connection = self.connection.lock().unwrap();
-        let mut statement = connection.prepare(
-            "SELECT valid_at, fetched_at, temperature_c, apparent_temperature_c, weather_code, is_day,
-                    shortwave_radiation_w_m2, direct_radiation_w_m2, diffuse_radiation_w_m2,
-                    uv_index, cloud_cover_pct, cloud_cover_low_pct, cloud_cover_mid_pct,
-                    cloud_cover_high_pct, relative_humidity_pct, dew_point_c, wind_speed_kmh,
-                    wind_direction_deg, wind_gusts_kmh, precipitation_mm, precipitation_probability_pct
-             FROM weather_hourly WHERE location_id=?1 AND valid_at>=?2 AND valid_at<?3 ORDER BY valid_at",
+        connection.execute(
+            "INSERT INTO weather_finalised_days (location_id, local_date, finalised_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(location_id, local_date) DO UPDATE SET finalised_at = excluded.finalised_at",
+            params![location_id, date.to_string(), finalised_at],
         )?;
-        let rows = statement.query_map(params![location_id, from, to], |row| {
-            Ok(WeatherHour {
-                valid_at: row.get(0)?, fetched_at: row.get(1)?,
-                temperature_c: row.get(2)?, apparent_temperature_c: row.get(3)?,
-                weather_code: row.get(4)?, is_day: row.get::<_, Option<i64>>(5)?.map(|v| v != 0),
-                shortwave_radiation_w_m2: row.get(6)?, direct_radiation_w_m2: row.get(7)?,
-                diffuse_radiation_w_m2: row.get(8)?, uv_index: row.get(9)?, cloud_cover_pct: row.get(10)?,
-                cloud_cover_low_pct: row.get(11)?, cloud_cover_mid_pct: row.get(12)?,
-                cloud_cover_high_pct: row.get(13)?, relative_humidity_pct: row.get(14)?,
-                dew_point_c: row.get(15)?, wind_speed_kmh: row.get(16)?,
-                wind_direction_deg: row.get(17)?, wind_gusts_kmh: row.get(18)?, precipitation_mm: row.get(19)?,
-                precipitation_probability_pct: row.get(20)?,
-            })
-        })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(anyhow::Error::from)
+        Ok(())
+    }
+
+    pub fn finalised_weather_dates(
+        &self,
+        location_id: i64,
+    ) -> Result<std::collections::HashSet<NaiveDate>> {
+        self.with_read_connection(|connection| finalised_dates_in(connection, location_id))
+    }
+
+    pub fn has_weather_hours_for_date(&self, location_id: i64, date: NaiveDate) -> Result<bool> {
+        let (from, to) = crate::clock::day_bounds(self.timezone, date);
+        self.with_read_connection(|connection| {
+            let count: i64 = connection.query_row(
+                "SELECT COUNT(1) FROM weather_hourly WHERE location_id = ?1 AND valid_at >= ?2 AND valid_at <= ?3",
+                params![location_id, from, to],
+                |row| row.get(0),
+            )?;
+            Ok(count > 0)
+        })
+    }
+
+    pub fn weather_hours(&self, location_id: i64, from: i64, to: i64) -> Result<Vec<WeatherHour>> {
+        self.with_read_connection(|connection| weather_hours_in(connection, location_id, from, to))
+    }
+
+    pub async fn weather_hours_async(
+        &self,
+        location_id: i64,
+        from: i64,
+        to: i64,
+    ) -> Result<Vec<WeatherHour>> {
+        self.run_blocking(move |store| store.weather_hours(location_id, from, to))
+            .await
     }
 
     /// SQLite keeps the space a cleanup frees inside the file, and the
@@ -493,16 +533,22 @@ impl Store {
 
     /// The most the inverter delivers, in watts, so day summaries can count
     /// the time spent at that limit.
-    pub fn with_output_limit(mut self, watts: f64) -> Self {
-        self.output_limit = Some(watts);
+    pub fn with_output_limit(self, watts: f64) -> Self {
+        *self.output_limit.write().unwrap() = Some(watts);
         self
     }
 
     /// The output the inverter steps down to when it runs too hot, in
     /// watts, so day summaries can count those steps.
-    pub fn with_derated_output(mut self, watts: f64) -> Self {
-        self.derated_output = Some(watts);
+    pub fn with_derated_output(self, watts: f64) -> Self {
+        *self.derated_output.write().unwrap() = Some(watts);
         self
+    }
+
+    /// Update the output and derating limits across all clones of this store.
+    pub fn set_limits(&self, output_limit_watts: Option<f64>, derated_output_watts: Option<f64>) {
+        *self.output_limit.write().unwrap() = output_limit_watts;
+        *self.derated_output.write().unwrap() = derated_output_watts;
     }
 
     /// Bytes the database takes on disk: the file itself and the
@@ -716,23 +762,33 @@ impl Store {
         .await?
     }
 
+    fn history_in(&self, connection: &Connection, from: i64, to: i64) -> Result<Vec<Snapshot>> {
+        let sql = format!(
+            "SELECT {} FROM samples WHERE ts >= ?1 AND ts <= ?2 ORDER BY ts",
+            self.select_columns()
+        );
+        let mut statement = connection.prepare(&sql)?;
+        let rows = statement.query_map(params![from, to], |row| self.row_to_snapshot(row))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     pub async fn history(&self, from: i64, to: i64) -> Result<Vec<Snapshot>> {
-        let store = self.clone();
-        tokio::task::spawn_blocking(move || {
+        self.run_blocking(move |store| {
             let connection = store.connection.lock().unwrap();
-            let sql = format!(
-                "SELECT {} FROM samples WHERE ts >= ?1 AND ts <= ?2 ORDER BY ts",
-                store.select_columns()
-            );
-            let mut statement = connection.prepare(&sql)?;
-            let rows = statement.query_map(params![from, to], |row| store.row_to_snapshot(row))?;
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(row?);
-            }
-            Ok(out)
+            store.history_in(&connection, from, to)
         })
-        .await?
+        .await
+    }
+
+    pub async fn history_range(&self, from: i64, to: i64) -> Result<Vec<Snapshot>> {
+        self.run_blocking(move |store| {
+            store.with_read_connection(|connection| store.history_in(connection, from, to))
+        })
+        .await
     }
 
     /// One local day's raw figures, worked out from its readings now, with
@@ -834,7 +890,7 @@ impl Store {
             output: column(metrics.output),
             panel_voltage: column(metrics.panel_voltage),
             temperature: column(metrics.temperature),
-            level_watts: self.derated_output?,
+            level_watts: (*self.derated_output.read().unwrap())?,
         })
     }
 
@@ -843,7 +899,7 @@ impl Store {
     /// caption. Only a metric measured in watts can be compared with it.
     fn limit_raw(&self) -> Option<i64> {
         let metric = self.registry.limit_metric();
-        let watts = self.output_limit?;
+        let watts = (*self.output_limit.read().unwrap())?;
         if metric.unit != "W" || metric.scale <= 0.0 {
             return None;
         }
@@ -993,6 +1049,352 @@ impl Store {
         .await?
     }
 
+    /// Total reading count and earliest reading timestamp across the store.
+    pub async fn history_span(&self) -> Result<(i64, Option<i64>)> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let connection = store.connection.lock().unwrap();
+            let stored: i64 =
+                connection.query_row("SELECT COUNT(*) FROM samples", [], |row| row.get(0))?;
+            let earliest: Option<i64> =
+                connection.query_row("SELECT MIN(ts) FROM samples", [], |row| row.get(0))?;
+            Ok((stored, earliest))
+        })
+        .await?
+    }
+
+    /// Group consecutive faulted readings (`raw_error IS NOT NULL`) with the same
+    /// error code inside `[from, to]` into `FaultEvent`s.
+    pub async fn fault_events(
+        &self,
+        from: i64,
+        to: i64,
+    ) -> Result<Vec<solax_api::v2::FaultEvent>> {
+        self.run_blocking(move |store| {
+            store.with_read_connection(|connection| fault_events_in(connection, from, to))
+        })
+        .await
+    }
+
+    /// Seed settings tables from `config` on first boot (no-op once seeded).
+    pub fn seed_settings(&self, config: &crate::config::Config) -> Result<()> {
+        let connection = self.connection.lock().unwrap();
+        settings::seed_if_empty(&connection, config, self.timezone)
+    }
+
+    /// Effective runtime configuration with SQLite settings taking precedence over `config`.
+    pub fn effective_config(&self, base: &crate::config::Config) -> Result<EffectiveConfig> {
+        let connection = self.connection.lock().unwrap();
+        settings::load_effective_config(&connection, base)
+    }
+
+    pub async fn settings_state(
+        &self,
+        base: Arc<crate::config::Config>,
+    ) -> Result<solax_api::v2::SettingsState> {
+        self.run_blocking(move |store| {
+            let connection = store.connection.lock().unwrap();
+            settings::load_settings_state(&connection, &base)
+        })
+        .await
+    }
+
+    async fn update_settings_with(
+        &self,
+        base: Arc<crate::config::Config>,
+        config_sync: Option<(std::path::PathBuf, crate::config::ConfigPatch)>,
+        f: impl FnOnce(
+                &mut Connection,
+                &crate::config::Config,
+                NaiveDate,
+                Option<(&std::path::Path, &crate::config::ConfigPatch)>,
+            ) -> Result<SettingsCommit, SettingsError>
+            + Send
+            + 'static,
+    ) -> Result<SettingsCommit, SettingsError> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = store.connection.lock().unwrap();
+            let today = crate::clock::today(store.timezone);
+            let sync_ref = config_sync.as_ref().map(|(p, patch)| (p.as_path(), patch));
+            f(&mut connection, &base, today, sync_ref)
+        })
+        .await
+        .map_err(|e| SettingsError::Internal(e.into()))?
+    }
+
+    async fn mutate_settings<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Connection, NaiveDate) -> Result<T, SettingsError> + Send + 'static,
+    ) -> Result<T, SettingsError> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut connection = store.connection.lock().unwrap();
+            let today = crate::clock::today(store.timezone);
+            f(&mut connection, today)
+        })
+        .await
+        .map_err(|e| SettingsError::Internal(e.into()))?
+    }
+
+    pub async fn update_site_settings(
+        &self,
+        base: Arc<crate::config::Config>,
+        expected_etag: u64,
+        site: solax_api::v2::SiteSettings,
+        config_sync: Option<(std::path::PathBuf, crate::config::ConfigPatch)>,
+    ) -> Result<SettingsCommit, SettingsError> {
+        self.update_settings_with(base, config_sync, move |conn, base, today, sync| {
+            settings::update_site(conn, base, expected_etag, site, today, sync)
+        })
+        .await
+    }
+
+    pub async fn update_savings_settings(
+        &self,
+        base: Arc<crate::config::Config>,
+        expected_etag: u64,
+        savings: solax_api::v2::SavingsSettings,
+        config_sync: Option<(std::path::PathBuf, crate::config::ConfigPatch)>,
+    ) -> Result<SettingsCommit, SettingsError> {
+        self.update_settings_with(base, config_sync, move |conn, base, _, sync| {
+            settings::update_savings(conn, base, expected_etag, savings, sync)
+        })
+        .await
+    }
+
+    pub async fn update_system_page(
+        &self,
+        base: Arc<crate::config::Config>,
+        expected_etag: u64,
+        page: solax_api::v2::SystemPageSettings,
+        config_sync: Option<(std::path::PathBuf, crate::config::ConfigPatch)>,
+    ) -> Result<SettingsCommit, SettingsError> {
+        self.update_settings_with(base, config_sync, move |conn, base, today, sync| {
+            settings::update_system_page(conn, base, expected_etag, page, today, sync)
+        })
+        .await
+    }
+
+    pub async fn update_tariff_page(
+        &self,
+        base: Arc<crate::config::Config>,
+        expected_etag: u64,
+        page: solax_api::v2::TariffPageSettings,
+        config_sync: Option<(std::path::PathBuf, crate::config::ConfigPatch)>,
+    ) -> Result<SettingsCommit, SettingsError> {
+        self.update_settings_with(base, config_sync, move |conn, base, _, sync| {
+            settings::update_tariff_page(conn, base, expected_etag, page, sync)
+        })
+        .await
+    }
+
+    pub async fn update_impact_page(
+        &self,
+        base: Arc<crate::config::Config>,
+        expected_etag: u64,
+        page: solax_api::v2::ImpactPageSettings,
+        config_sync: Option<(std::path::PathBuf, crate::config::ConfigPatch)>,
+    ) -> Result<SettingsCommit, SettingsError> {
+        self.update_settings_with(base, config_sync, move |conn, base, _, sync| {
+            settings::update_impact_page(conn, base, expected_etag, page, sync)
+        })
+        .await
+    }
+
+    pub async fn update_location_page(
+        &self,
+        base: Arc<crate::config::Config>,
+        expected_etag: u64,
+        page: solax_api::v2::LocationPageSettings,
+        config_sync: Option<(std::path::PathBuf, crate::config::ConfigPatch)>,
+    ) -> Result<SettingsCommit, SettingsError> {
+        self.update_settings_with(base, config_sync, move |conn, base, _, sync| {
+            settings::update_location_page(conn, base, expected_etag, page, sync)
+        })
+        .await
+    }
+
+    pub async fn ledger_state(&self) -> Result<solax_api::v2::LedgerData> {
+        self.run_blocking(move |store| {
+            let connection = store.connection.lock().unwrap();
+            settings::load_ledger(&connection)
+        })
+        .await
+    }
+
+    pub async fn replace_ledger(
+        &self,
+        base: Arc<crate::config::Config>,
+        expected_etag: u64,
+        ledger: solax_api::v2::LedgerData,
+    ) -> Result<solax_api::v2::SettingsState, SettingsError> {
+        self.mutate_settings(move |conn, _| {
+            settings::replace_ledger(conn, &base, expected_etag, ledger)
+        })
+        .await
+    }
+
+    pub async fn add_meter_reading(
+        &self,
+        reading: solax_api::v2::MeterReading,
+    ) -> Result<solax_api::v2::LedgerData, SettingsError> {
+        self.mutate_settings(move |conn, _| settings::add_reading(conn, reading))
+            .await
+    }
+
+    pub async fn delete_meter_reading(
+        &self,
+        at: String,
+    ) -> Result<solax_api::v2::LedgerData, SettingsError> {
+        self.mutate_settings(move |conn, _| settings::delete_reading(conn, &at))
+            .await
+    }
+
+    pub async fn close_cycle(
+        &self,
+        base: Arc<crate::config::Config>,
+        expected_etag: u64,
+        req: solax_api::v2::CloseCycleRequest,
+    ) -> Result<solax_api::v2::SettingsState, SettingsError> {
+        self.mutate_settings(move |conn, _| {
+            settings::close_cycle(conn, &base, expected_etag, req)
+        })
+        .await
+    }
+
+    pub async fn cleanings_list(&self) -> Result<Vec<solax_api::v2::Cleaning>> {
+        self.run_blocking(move |store| {
+            let connection = store.connection.lock().unwrap();
+            settings::load_cleanings(&connection)
+        })
+        .await
+    }
+
+    pub async fn upsert_cleaning(
+        &self,
+        cleaning: solax_api::v2::Cleaning,
+    ) -> Result<Vec<solax_api::v2::Cleaning>, SettingsError> {
+        self.mutate_settings(move |conn, today| settings::upsert_cleaning(conn, cleaning, today))
+            .await
+    }
+
+    pub async fn delete_cleaning(
+        &self,
+        date: String,
+    ) -> Result<Vec<solax_api::v2::Cleaning>, SettingsError> {
+        self.mutate_settings(move |conn, _| settings::delete_cleaning(conn, &date))
+            .await
+    }
+
+}
+
+fn ensure_location_in(
+    connection: &Connection,
+    latitude: f64,
+    longitude: f64,
+    timezone: Tz,
+) -> Result<i64> {
+    connection.execute(
+        "INSERT INTO inverter_locations (latitude, longitude, timezone)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT (latitude, longitude, timezone) DO NOTHING",
+        params![latitude, longitude, timezone.name()],
+    )?;
+    let id = connection.query_row(
+        "SELECT id FROM inverter_locations
+         WHERE latitude = ?1 AND longitude = ?2 AND timezone = ?3",
+        params![latitude, longitude, timezone.name()],
+        |row| row.get(0),
+    )?;
+    Ok(id)
+}
+
+fn solar_schedule_in(
+    connection: &Connection,
+    location_id: i64,
+    date: NaiveDate,
+) -> Result<Option<SolarDay>> {
+    let times = connection
+        .query_row(
+            "SELECT sunrise, sunset FROM solar_schedule
+             WHERE location_id = ?1 AND local_date = ?2",
+            params![location_id, date.to_string()],
+            |row| Ok((row.get::<_, u32>(0)?, row.get::<_, u32>(1)?)),
+        )
+        .optional()?;
+    times
+        .map(|(sunrise, sunset)| {
+            Ok(SolarDay {
+                date,
+                sunrise: NaiveTime::from_num_seconds_from_midnight_opt(sunrise, 0)
+                    .context("stored sunrise is outside a local day")?,
+                sunset: NaiveTime::from_num_seconds_from_midnight_opt(sunset, 0)
+                    .context("stored sunset is outside a local day")?,
+            })
+        })
+        .transpose()
+}
+
+fn finalised_dates_in(
+    connection: &Connection,
+    location_id: i64,
+) -> Result<std::collections::HashSet<NaiveDate>> {
+    let mut stmt = connection.prepare(
+        "SELECT local_date FROM weather_finalised_days WHERE location_id = ?1",
+    )?;
+    let rows = stmt.query_map(params![location_id], |row| row.get::<_, String>(0))?;
+    let mut set = std::collections::HashSet::new();
+    for row in rows {
+        let raw = row?;
+        if let Ok(date) = NaiveDate::parse_from_str(&raw, "%Y-%m-%d") {
+            set.insert(date);
+        }
+    }
+    Ok(set)
+}
+
+fn weather_hours_in(
+    connection: &Connection,
+    location_id: i64,
+    from: i64,
+    to: i64,
+) -> Result<Vec<WeatherHour>> {
+    let mut statement = connection.prepare(
+        "SELECT valid_at, fetched_at, temperature_c, apparent_temperature_c, weather_code, is_day,
+                shortwave_radiation_w_m2, direct_radiation_w_m2, diffuse_radiation_w_m2,
+                uv_index, cloud_cover_pct, cloud_cover_low_pct, cloud_cover_mid_pct,
+                cloud_cover_high_pct, relative_humidity_pct, dew_point_c, wind_speed_kmh,
+                wind_direction_deg, wind_gusts_kmh, precipitation_mm, precipitation_probability_pct
+         FROM weather_hourly WHERE location_id=?1 AND valid_at>=?2 AND valid_at<?3 ORDER BY valid_at",
+    )?;
+    let rows = statement.query_map(params![location_id, from, to], |row| {
+        Ok(WeatherHour {
+            valid_at: row.get(0)?,
+            fetched_at: row.get(1)?,
+            temperature_c: row.get(2)?,
+            apparent_temperature_c: row.get(3)?,
+            weather_code: row.get(4)?,
+            is_day: row.get::<_, Option<i64>>(5)?.map(|v| v != 0),
+            shortwave_radiation_w_m2: row.get(6)?,
+            direct_radiation_w_m2: row.get(7)?,
+            diffuse_radiation_w_m2: row.get(8)?,
+            uv_index: row.get(9)?,
+            cloud_cover_pct: row.get(10)?,
+            cloud_cover_low_pct: row.get(11)?,
+            cloud_cover_mid_pct: row.get(12)?,
+            cloud_cover_high_pct: row.get(13)?,
+            relative_humidity_pct: row.get(14)?,
+            dew_point_c: row.get(15)?,
+            wind_speed_kmh: row.get(16)?,
+            wind_direction_deg: row.get(17)?,
+            wind_gusts_kmh: row.get(18)?,
+            precipitation_mm: row.get(19)?,
+            precipitation_probability_pct: row.get(20)?,
+        })
+    })?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(anyhow::Error::from)
 }
 
 #[derive(Debug, Clone)]
@@ -1000,6 +1402,108 @@ pub struct Summary {
     pub peaks: BTreeMap<String, i64>,
     pub stored: i64,
     pub earliest: Option<i64>,
+}
+
+const MAX_FAULT_GAP_SECONDS: i64 = 600;
+
+fn fault_events_in(
+    connection: &Connection,
+    from: i64,
+    to: i64,
+) -> Result<Vec<solax_api::v2::FaultEvent>> {
+    use std::collections::BTreeMap;
+    use solax_api::v2::{FaultEvent, FaultSeverity};
+
+    let mut stmt = connection.prepare(
+        "SELECT ts, raw_error FROM samples
+         WHERE ts >= ?1 AND ts <= ?2
+         ORDER BY ts",
+    )?;
+    let mut rows = stmt.query(params![from, to])?;
+
+    struct ActiveRun {
+        started_at: i64,
+        last_ts: i64,
+        readings: u32,
+    }
+
+    let mut active: BTreeMap<String, ActiveRun> = BTreeMap::new();
+    let mut finished: Vec<FaultEvent> = Vec::new();
+
+    let close_run = |code: String, run: ActiveRun, ended_at: Option<i64>, finished: &mut Vec<FaultEvent>| {
+        finished.push(FaultEvent {
+            started_at: run.started_at,
+            ended_at,
+            label: crate::metrics::fault_code_label(&code),
+            code,
+            severity: FaultSeverity::Error,
+            readings: run.readings,
+        });
+    };
+
+    while let Some(row) = rows.next()? {
+        let ts: i64 = row.get(0)?;
+        let raw_error: Option<String> = row.get(1)?;
+        let Some(raw_error) = raw_error else {
+            // A normal reading closes every active fault run immediately.
+            for (code, run) in std::mem::take(&mut active) {
+                let last_ts = run.last_ts;
+                close_run(code, run, Some(last_ts), &mut finished);
+            }
+            continue;
+        };
+
+        let mut codes = crate::api::error_codes(&raw_error);
+        if codes.is_empty() {
+            codes.push(String::new());
+        }
+        codes.sort();
+        codes.dedup();
+
+        // Close any active code absent from this sample or past the gap threshold.
+        let active_keys: Vec<String> = active.keys().cloned().collect();
+        for key in active_keys {
+            let keep = codes.contains(&key) && ts - active[&key].last_ts <= MAX_FAULT_GAP_SECONDS;
+            if !keep {
+                if let Some(run) = active.remove(&key) {
+                    let last_ts = run.last_ts;
+                    close_run(key, run, Some(last_ts), &mut finished);
+                }
+            }
+        }
+
+        for code in codes {
+            if let Some(run) = active.get_mut(&code) {
+                run.last_ts = ts;
+                run.readings += 1;
+            } else {
+                active.insert(
+                    code,
+                    ActiveRun {
+                        started_at: ts,
+                        last_ts: ts,
+                        readings: 1,
+                    },
+                );
+            }
+        }
+    }
+
+    if !active.is_empty() {
+        let latest_ts: Option<i64> =
+            connection.query_row("SELECT MAX(ts) FROM samples", [], |row| row.get(0))?;
+        for (code, run) in active {
+            let ended_at = if latest_ts == Some(run.last_ts) {
+                None
+            } else {
+                Some(run.last_ts)
+            };
+            close_run(code, run, ended_at, &mut finished);
+        }
+    }
+
+    finished.sort_by_key(|event| (event.started_at, event.code.clone()));
+    Ok(finished)
 }
 
 #[cfg(test)]

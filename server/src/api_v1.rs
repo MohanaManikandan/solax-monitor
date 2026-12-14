@@ -7,7 +7,7 @@ use axum::extract::{Query, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{NaiveDate, TimeZone};
+use chrono::NaiveDate;
 use futures_util::stream::{self, Stream};
 use futures_util::StreamExt;
 use serde::Deserialize;
@@ -37,7 +37,7 @@ pub fn routes() -> Router<AppState> {
 
 /// Opens with the poller's state, then sends every update. A screen opened
 /// mid-sleep learns why nothing is arriving without waiting for sunrise.
-async fn live_handler(
+pub(crate) async fn live_handler(
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let updates = BroadcastStream::new(state.updates.subscribe());
@@ -55,8 +55,8 @@ async fn live_handler(
     Sse::new(opening.chain(events)).keep_alive(KeepAlive::default())
 }
 
-async fn registry_handler(State(state): State<AppState>) -> Json<solax_api::Registry> {
-    Json(solax_api::Registry {
+pub(crate) fn build_registry(state: &AppState) -> solax_api::Registry {
+    solax_api::Registry {
         roles: state.registry.roles(),
         metrics: state.registry.metrics().to_vec(),
         site: solax_api::Site {
@@ -68,14 +68,44 @@ async fn registry_handler(State(state): State<AppState>) -> Json<solax_api::Regi
             co2_kg_per_kwh: state.config.site.co2_kg_per_kwh,
             panel_kwp: state.config.site.panel_kwp,
         },
-    })
+    }
 }
 
-async fn now_handler(State(state): State<AppState>) -> Result<Json<solax_api::Now>, ApiError> {
+async fn registry_handler(State(state): State<AppState>) -> Json<solax_api::Registry> {
+    Json(build_registry(&state))
+}
+
+pub(crate) async fn now_handler(State(state): State<AppState>) -> Result<Json<solax_api::Now>, ApiError> {
     Ok(Json(now::build_now(&state).await?))
 }
 
-async fn weather_handler(
+pub(crate) fn to_api_weather_hour(hour: crate::db::WeatherHour) -> solax_api::WeatherHour {
+    solax_api::WeatherHour {
+        valid_at: hour.valid_at,
+        fetched_at: hour.fetched_at,
+        temperature_c: hour.temperature_c,
+        apparent_temperature_c: hour.apparent_temperature_c,
+        weather_code: hour.weather_code,
+        is_day: hour.is_day,
+        shortwave_radiation_w_m2: hour.shortwave_radiation_w_m2,
+        direct_radiation_w_m2: hour.direct_radiation_w_m2,
+        diffuse_radiation_w_m2: hour.diffuse_radiation_w_m2,
+        uv_index: hour.uv_index,
+        cloud_cover_pct: hour.cloud_cover_pct,
+        cloud_cover_low_pct: hour.cloud_cover_low_pct,
+        cloud_cover_mid_pct: hour.cloud_cover_mid_pct,
+        cloud_cover_high_pct: hour.cloud_cover_high_pct,
+        relative_humidity_pct: hour.relative_humidity_pct,
+        dew_point_c: hour.dew_point_c,
+        wind_speed_kmh: hour.wind_speed_kmh,
+        wind_direction_deg: hour.wind_direction_deg,
+        wind_gusts_kmh: hour.wind_gusts_kmh,
+        precipitation_mm: hour.precipitation_mm,
+        precipitation_probability_pct: hour.precipitation_probability_pct,
+    }
+}
+
+pub(crate) async fn weather_handler(
     State(state): State<AppState>,
     Query(query): Query<DayQuery>,
 ) -> Result<Json<solax_api::Weather>, ApiError> {
@@ -85,45 +115,35 @@ async fn weather_handler(
         None => clock::today(timezone),
     };
     let (from, to) = clock::day_bounds(timezone, date);
-    let hours = state.store.weather_hours(state.location_id, from, to)?
-        .into_iter().map(|hour| solax_api::WeatherHour {
-            valid_at: hour.valid_at, fetched_at: hour.fetched_at,
-            temperature_c: hour.temperature_c, apparent_temperature_c: hour.apparent_temperature_c,
-            weather_code: hour.weather_code, is_day: hour.is_day,
-            shortwave_radiation_w_m2: hour.shortwave_radiation_w_m2,
-            direct_radiation_w_m2: hour.direct_radiation_w_m2,
-            diffuse_radiation_w_m2: hour.diffuse_radiation_w_m2, uv_index: hour.uv_index,
-            cloud_cover_pct: hour.cloud_cover_pct,
-            cloud_cover_low_pct: hour.cloud_cover_low_pct,
-            cloud_cover_mid_pct: hour.cloud_cover_mid_pct,
-            cloud_cover_high_pct: hour.cloud_cover_high_pct,
-            relative_humidity_pct: hour.relative_humidity_pct,
-            dew_point_c: hour.dew_point_c, wind_speed_kmh: hour.wind_speed_kmh,
-            wind_direction_deg: hour.wind_direction_deg, wind_gusts_kmh: hour.wind_gusts_kmh,
-            precipitation_mm: hour.precipitation_mm,
-            precipitation_probability_pct: hour.precipitation_probability_pct,
-        }).collect();
-    let solar = state.store.solar_schedule(state.location_id, date)?;
-    let sunrise_at = solar.and_then(|day| timezone.from_local_datetime(&date.and_time(day.sunrise)).earliest().map(|time| time.timestamp()));
-    let sunset_at = solar.and_then(|day| timezone.from_local_datetime(&date.and_time(day.sunset)).earliest().map(|time| time.timestamp()));
+    let location_id = state.live_location_id();
+    let hours = state
+        .store
+        .weather_hours_async(location_id, from, to)
+        .await?
+        .into_iter()
+        .map(to_api_weather_hour)
+        .collect();
+    let solar = state.store.solar_schedule_async(location_id, date).await?;
+    let sunrise_at = solar.as_ref().and_then(|day| crate::now::local_moment(timezone, date, day.sunrise));
+    let sunset_at = solar.as_ref().and_then(|day| crate::now::local_moment(timezone, date, day.sunset));
     Ok(Json(solax_api::Weather { date: date.to_string(), sunrise_at, sunset_at, hours }))
 }
 
-fn parse_date(value: &str, name: &str) -> Result<NaiveDate, ApiError> {
+pub(crate) fn parse_date(value: &str, name: &str) -> Result<NaiveDate, ApiError> {
     NaiveDate::parse_from_str(value, "%Y-%m-%d")
         .map_err(|_| ApiError::BadRequest(format!("{name} {value:?} is not a date like 2026-09-20")))
 }
 
 #[derive(Deserialize)]
-struct DayQuery {
-    date: Option<String>,
-    points: Option<usize>,
+pub(crate) struct DayQuery {
+    pub(crate) date: Option<String>,
+    pub(crate) points: Option<usize>,
 }
 
-async fn day_handler(
-    State(state): State<AppState>,
-    Query(query): Query<DayQuery>,
-) -> Result<Json<solax_api::Day>, ApiError> {
+pub(crate) async fn build_day(
+    state: &AppState,
+    query: &DayQuery,
+) -> Result<(NaiveDate, solax_api::Day), ApiError> {
     let timezone = state.config.storage.timezone;
     let date = match query.date.as_deref() {
         Some(value) => parse_date(value, "date")?,
@@ -204,30 +224,41 @@ async fn day_handler(
     };
     let stretches = state.store.stretches(from, to).await?;
 
-    Ok(Json(solax_api::Day {
-        date: date.to_string(),
-        from,
-        to,
-        count: snapshots.len() as i64,
-        bucket_seconds: selection.as_ref().map(|selection| selection.bucket_seconds),
-        ts: kept.iter().map(|snapshot| snapshot.ts).collect(),
-        stretches,
-        series,
-        peaks,
-        closing,
-    }))
+    Ok((
+        date,
+        solax_api::Day {
+            date: date.to_string(),
+            from,
+            to,
+            count: snapshots.len() as i64,
+            bucket_seconds: selection.as_ref().map(|selection| selection.bucket_seconds),
+            ts: kept.iter().map(|snapshot| snapshot.ts).collect(),
+            stretches,
+            series,
+            peaks,
+            closing,
+        },
+    ))
+}
+
+async fn day_handler(
+    State(state): State<AppState>,
+    Query(query): Query<DayQuery>,
+) -> Result<Json<solax_api::Day>, ApiError> {
+    let (_, day) = build_day(&state, &query).await?;
+    Ok(Json(day))
 }
 
 #[derive(Deserialize)]
-struct DaysQuery {
-    from: Option<String>,
-    to: Option<String>,
+pub(crate) struct DaysQuery {
+    pub(crate) from: Option<String>,
+    pub(crate) to: Option<String>,
 }
 
-async fn days_handler(
-    State(state): State<AppState>,
-    Query(query): Query<DaysQuery>,
-) -> Result<Json<Vec<solax_api::DaySummary>>, ApiError> {
+pub(crate) fn parse_day_range(
+    query: &DaysQuery,
+    max_days: i64,
+) -> Result<(NaiveDate, NaiveDate), ApiError> {
     let (Some(from), Some(to)) = (query.from.as_deref(), query.to.as_deref()) else {
         return Err(ApiError::BadRequest("from and to are both required".into()));
     };
@@ -236,12 +267,19 @@ async fn days_handler(
     if from > to {
         return Err(ApiError::BadRequest("from must not be after to".into()));
     }
-    if (to - from).num_days() + 1 > analytics::MAX_DAYS_PER_REQUEST {
+    if (to - from).num_days() + 1 > max_days {
         return Err(ApiError::BadRequest(format!(
-            "ask for at most {} days at a time",
-            analytics::MAX_DAYS_PER_REQUEST
+            "ask for at most {max_days} days at a time"
         )));
     }
+    Ok((from, to))
+}
+
+async fn days_handler(
+    State(state): State<AppState>,
+    Query(query): Query<DaysQuery>,
+) -> Result<Json<Vec<solax_api::DaySummary>>, ApiError> {
+    let (from, to) = parse_day_range(&query, analytics::MAX_DAYS_PER_REQUEST)?;
     let today = clock::today(state.config.storage.timezone);
     Ok(Json(
         analytics::day_summaries(&state.store, &state.registry, from, to, today).await?,
@@ -250,7 +288,7 @@ async fn days_handler(
 
 /// Today's typical-day curve, which a screen fetches once a day to draw the
 /// projected yield path.
-async fn curve_handler(State(state): State<AppState>) -> Result<Json<solax_api::Curve>, ApiError> {
+pub(crate) async fn curve_handler(State(state): State<AppState>) -> Result<Json<solax_api::Curve>, ApiError> {
     let timezone = state.config.storage.timezone;
     let today = clock::today(timezone);
     let curve = state.curves.curve(&state.store, timezone, today).await?;

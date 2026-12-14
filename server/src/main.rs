@@ -7,10 +7,13 @@ mod metrics;
 
 mod analytics;
 mod api_v1;
+mod api_v2;
 mod broadcast;
 mod downsample;
 mod now;
 mod projection;
+mod savings;
+mod sun;
 mod weather;
 #[cfg(test)]
 mod test_support;
@@ -39,6 +42,7 @@ async fn main() -> Result<()> {
         )
         .init();
 
+    let config_path = config::path();
     let config = Arc::new(config::load()?);
     let timezone = config.storage.timezone;
     let registry = Arc::new(metrics::load()?);
@@ -49,15 +53,6 @@ async fn main() -> Result<()> {
         "registry loaded"
     );
 
-    // The limit decides the time counted at it, the chart's limit line and
-    // the level heat derating is looked for at, so a wrong one skews all
-    // three without failing anything. Say what is in use.
-    tracing::info!(
-        limit_kw = config.inverter.max_output_kw,
-        derated_kw = config.inverter.derated_output_kw,
-        panel_kwp = ?config.site.panel_kwp,
-        "inverter limits"
-    );
     for key in &config.leftover_keys {
         tracing::warn!(key, "obsolete config key has no effect here; it can be removed");
     }
@@ -69,42 +64,64 @@ async fn main() -> Result<()> {
         );
     }
 
-    let store = db::Store::open(&config.storage.database_path, registry.clone(), timezone)?
-        .with_output_limit(config.inverter.max_output_kw * 1000.0)
-        .with_derated_output(config.inverter.derated_output_kw * 1000.0);
-    let location_id = store.ensure_location(config.weather.latitude, config.weather.longitude)?;
+    let store = db::Store::open(&config.storage.database_path, registry.clone(), timezone)?;
+    store.seed_settings(&config)?;
+    let effective = store.effective_config(&config)?;
+    // The limit decides the time counted at it, the chart's limit line and
+    // the level heat derating is looked for at, so a wrong one skews all
+    // three without failing anything. Say what is in use.
+    tracing::info!(
+        limit_kw = effective.max_output_kw,
+        derated_kw = effective.derated_output_kw,
+        panel_kwp = ?effective.panel_kwp,
+        "inverter limits"
+    );
+    let store = store
+        .with_output_limit(effective.max_output_kw * 1000.0)
+        .with_derated_output(effective.derated_output_kw * 1000.0);
+    let location_id = store.ensure_location(effective.latitude, effective.longitude)?;
     let solar_windows = weather::load_windows(&store, location_id, timezone)?;
     let today = clock::today(timezone);
     let initial_window = weather::window_for(&solar_windows, today);
     tracing::info!(
-        latitude = config.weather.latitude,
-        longitude = config.weather.longitude,
+        latitude = effective.latitude,
+        longitude = effective.longitude,
         from = %initial_window.from.format("%H:%M"),
         until = %initial_window.until.format("%H:%M"),
         zone = %timezone.name(),
         "polling according to the solar schedule"
     );
-    tokio::spawn(weather::refresh_forever(
-        store.clone(),
+    let live = Arc::new(std::sync::RwLock::new(api::LiveConfig {
         location_id,
-        config.weather,
+        base: config.clone(),
+        effective,
+    }));
+    let weather_notify = Arc::new(tokio::sync::Notify::new());
+    let weather_status = weather::initial_status();
+    tokio::spawn(weather::run_forever(
+        store.clone(),
+        live.clone(),
         timezone,
         solar_windows.clone(),
-    ));
-    tokio::spawn(weather::refresh_weather_forever(
-        store.clone(), location_id, config.weather, timezone, solar_windows.clone(),
+        weather_notify.clone(),
+        weather_status.clone(),
     ));
 
     let (updates, _) = tokio::sync::broadcast::channel(64);
 
     let state = api::AppState {
         config: config.clone(),
+        config_path: Some(config_path),
         registry: registry.clone(),
         store: store.clone(),
-        location_id,
+        live,
         solar_windows,
         updates: updates.clone(),
         curves: projection::CurveCache::default(),
+        settings_lock: Arc::new(tokio::sync::Mutex::new(())),
+        weather_notify,
+        weather_status,
+        savings_cache: Arc::new(tokio::sync::Mutex::new(None)),
     };
 
     tokio::spawn(poll_forever(state.clone()));

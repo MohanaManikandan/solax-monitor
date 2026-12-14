@@ -68,3 +68,62 @@ fn the_committed_bindings_match_the_rust_types() {
 fn write_bindings() {
     export_every_type_to(&committed());
 }
+
+fn export_v2_types_to(base_dir: &Path) {
+    use crate::v2::*;
+    macro_rules! export {
+        ($($type:ty),* $(,)?) => {
+            $( <$type>::export_all_to(base_dir).expect("a v2 binding exports"); )*
+        };
+    }
+    export!(
+        ApiVersion, Cleaning, CloseCycleRequest, ClosedCycle, Day, DaySummary, FaultEvent,
+        FaultSeverity, ForecastResponse, HealthStatus, HistorySpan, ImpactPageSettings,
+        LedgerData, LedgerDraft, LimitSource, LocationPageSettings, MeterReading, Now, Registry,
+        SavingsBasis, SavingsSettings, SavingsSummary, SettingsState, Site, SiteSettings, Slab,
+        SystemPageSettings, TariffKind, TariffPageSettings, ValidationError, ValidationErrors,
+        WeatherDay, WeatherDaysResponse, WeatherIngestState, WeatherStatus,
+    );
+}
+
+#[test]
+fn the_committed_v2_bindings_match_the_rust_types() {
+    let fresh = std::env::temp_dir().join(format!("solax-v2-bindings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&fresh);
+    export_v2_types_to(&fresh);
+    let generated = files_in(&fresh.join("v2"));
+    let on_disk_dir = committed().join("v2");
+    let on_disk = if on_disk_dir.exists() {
+        files_in(&on_disk_dir)
+    } else {
+        BTreeMap::new()
+    };
+    let _ = std::fs::remove_dir_all(&fresh);
+
+    let stale: Vec<&String> = generated
+        .iter()
+        .filter(|(name, text)| on_disk.get(*name) != Some(text))
+        .map(|(name, _)| name)
+        .collect();
+    let leftover: Vec<&String> = on_disk.keys().filter(|name| !generated.contains_key(*name)).collect();
+    assert!(
+        stale.is_empty() && leftover.is_empty(),
+        "v2 bindings out of date: {stale:?}, no longer generated: {leftover:?}. \
+         Run `cargo test -p solax-api -- --ignored write_v2_bindings` and commit them."
+    );
+}
+
+#[test]
+#[ignore = "writes the committed v2 bindings; run it after changing a v2 type"]
+fn write_v2_bindings() {
+    let fresh = std::env::temp_dir().join(format!("solax-v2-write-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&fresh);
+    export_v2_types_to(&fresh);
+    let dest = committed().join("v2");
+    let _ = std::fs::remove_dir_all(&dest);
+    std::fs::create_dir_all(&dest).expect("create v2 bindings dir");
+    for (name, text) in files_in(&fresh.join("v2")) {
+        std::fs::write(dest.join(name), text).expect("write v2 binding");
+    }
+    let _ = std::fs::remove_dir_all(&fresh);
+}

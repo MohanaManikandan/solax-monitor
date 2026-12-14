@@ -7,8 +7,11 @@ use solax_api::DaySummary;
 use crate::db::{DayRaw, Store};
 use crate::metrics::Registry;
 
-/// Longest range one request may ask for, a little over a year.
+/// Longest range one v1 request may ask for, a little over a year.
 pub const MAX_DAYS_PER_REQUEST: i64 = 400;
+
+/// Longest range one v2 `/days` request may ask for (two+ years for financial-year / cycle views).
+pub const MAX_DAYS_PER_V2_REQUEST: i64 = 800;
 
 /// Scales one day's raw figures with the registry as it is now.
 pub fn day_summary(registry: &Registry, date: NaiveDate, raw: &DayRaw) -> DaySummary {
@@ -40,11 +43,23 @@ pub async fn day_summaries(
     to: NaiveDate,
     today: NaiveDate,
 ) -> Result<Vec<DaySummary>> {
+    let raws = all_day_summaries(store, registry, from, to, today).await?;
+    Ok(raws.into_iter().filter(|row| row.samples > 0).collect())
+}
+
+/// One row per local day from `from` to `to` inclusive, including days with
+/// `samples == 0` (used by v2 `/days`).
+pub async fn all_day_summaries(
+    store: &Store,
+    registry: &Registry,
+    from: NaiveDate,
+    to: NaiveDate,
+    today: NaiveDate,
+) -> Result<Vec<DaySummary>> {
     let dates: Vec<NaiveDate> = from.iter_days().take_while(|date| *date <= to).collect();
     let raws = store.day_raws(dates, today).await?;
     Ok(raws
         .into_iter()
-        .filter(|(_, raw)| raw.samples > 0)
         .map(|(date, raw)| day_summary(registry, date, &raw))
         .collect())
 }

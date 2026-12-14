@@ -1,0 +1,163 @@
+/**
+ * Meter readings and closed cycles, written by hand. The registers of the TNEB
+ * meter only ever go up, so a reading may not be lower than the one before it.
+ */
+import { recall, remember } from "../lib/dom";
+import type { Stamp } from "./calendar";
+import { STAMP_PATTERN } from "./calendar";
+
+export const LEDGER_KEY = "solax.v2.savings.ledger";
+
+export interface Reading {
+  at: Stamp;
+  imp: number;
+  exp: number;
+}
+
+/** A finished cycle, with what is needed to carry on counting banked units from it. */
+export interface ClosedCycle {
+  start: string;
+  end: string;
+  days: number;
+  /** The reading the cycle was counted from. */
+  baseAt: Stamp;
+  imp0: number;
+  exp0: number;
+  bankedIn: number;
+  bankedOut: number;
+  solar: number;
+  used: number;
+  gross: number;
+  network: number;
+  /** Saved after the networking charge. */
+  saved: number;
+  eff: number | null;
+}
+
+/** The close-cycle form, kept as typed so a half-done close survives a reload. */
+export interface Draft {
+  at: string;
+  imp: string;
+  exp: string;
+}
+
+export interface LedgerData {
+  readings: Reading[];
+  closed: ClosedCycle[];
+  draft: Draft | null;
+}
+
+export const emptyLedger = (): LedgerData => ({ readings: [], closed: [], draft: null });
+
+const number = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
+
+export function sanitiseLedger(raw: unknown): LedgerData {
+  const stored = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const readings: Reading[] = [];
+  if (Array.isArray(stored.readings)) {
+    for (const item of stored.readings) {
+      const at = (item as Reading | null)?.at;
+      const imp = number((item as Reading | null)?.imp);
+      const exp = number((item as Reading | null)?.exp);
+      if (typeof at === "string" && STAMP_PATTERN.test(at) && imp !== null && exp !== null) readings.push({ at, imp, exp });
+    }
+  }
+  readings.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  const closed: ClosedCycle[] = [];
+  if (Array.isArray(stored.closed)) {
+    for (const item of stored.closed as Array<Partial<ClosedCycle> | null>) {
+      if (!item || typeof item.start !== "string" || typeof item.end !== "string" || typeof item.baseAt !== "string") continue;
+      const fields = [item.days, item.imp0, item.exp0, item.bankedIn, item.bankedOut, item.solar, item.used, item.gross, item.network, item.saved];
+      if (fields.some((value) => typeof value !== "number" || !Number.isFinite(value))) continue;
+      closed.push({ ...(item as ClosedCycle), eff: typeof item.eff === "number" && Number.isFinite(item.eff) ? item.eff : null });
+    }
+  }
+  closed.sort((a, b) => (a.start < b.start ? -1 : 1));
+  const draft = stored.draft as Partial<Draft> | null | undefined;
+  return {
+    readings,
+    closed,
+    draft: draft && typeof draft.at === "string" && typeof draft.imp === "string" && typeof draft.exp === "string" ? { at: draft.at, imp: draft.imp, exp: draft.exp } : null,
+  };
+}
+
+export type Checked = { ok: true; readings: Reading[] } | { ok: false; error: string };
+
+const grouped = (value: number) => value.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+
+/** Checks a reading against its neighbours in time, and returns the list with it in place. */
+export function insertReading(readings: Reading[], reading: Reading): Checked {
+  if (!STAMP_PATTERN.test(reading.at)) return { ok: false, error: "Enter the date and time of the reading." };
+  if (!Number.isFinite(reading.imp) || !Number.isFinite(reading.exp) || reading.imp < 0 || reading.exp < 0) {
+    return { ok: false, error: "Enter both meter readings as numbers." };
+  }
+  if (readings.some((item) => item.at === reading.at)) return { ok: false, error: "There is already a reading at that time." };
+  const list = [...readings, reading].sort((a, b) => (a.at < b.at ? -1 : 1));
+  const index = list.indexOf(reading);
+  const before = list[index - 1];
+  const after = list[index + 1];
+  if (before && reading.imp < before.imp) return { ok: false, error: `Import cannot be lower than the earlier reading (${grouped(before.imp)}).` };
+  if (before && reading.exp < before.exp) return { ok: false, error: `Export cannot be lower than the earlier reading (${grouped(before.exp)}).` };
+  if (after && reading.imp > after.imp) return { ok: false, error: `Import cannot be higher than the later reading (${grouped(after.imp)}).` };
+  if (after && reading.exp > after.exp) return { ok: false, error: `Export cannot be higher than the later reading (${grouped(after.exp)}).` };
+  return { ok: true, readings: list };
+}
+
+/** The readings and closed cycles, kept in this browser. A ledger made `persist: false` never writes. */
+export class Ledger {
+  data: LedgerData;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(initial: LedgerData, private readonly persist: boolean) {
+    this.data = initial;
+  }
+
+  static load(persist: boolean, seed?: () => LedgerData): Ledger {
+    if (!persist) return new Ledger(seed ? seed() : emptyLedger(), false);
+    const text = recall(LEDGER_KEY);
+    if (!text) return new Ledger(emptyLedger(), true);
+    try {
+      return new Ledger(sanitiseLedger(JSON.parse(text)), true);
+    } catch {
+      return new Ledger(emptyLedger(), true);
+    }
+  }
+
+  subscribe(listener: () => void): void {
+    this.listeners.add(listener);
+  }
+
+  private save(): void {
+    if (this.persist) remember(LEDGER_KEY, JSON.stringify(this.data));
+    for (const listener of this.listeners) listener();
+  }
+
+  add(reading: Reading): string | null {
+    const checked = insertReading(this.data.readings, reading);
+    if (!checked.ok) return checked.error;
+    this.data = { ...this.data, readings: checked.readings };
+    this.save();
+    return null;
+  }
+
+  remove(at: Stamp): void {
+    this.data = { ...this.data, readings: this.data.readings.filter((item) => item.at !== at) };
+    this.save();
+  }
+
+  setDraft(draft: Draft | null): void {
+    this.data = { ...this.data, draft };
+    this.save();
+  }
+
+  /** Records a finished cycle, with the reading it ended on and the one the next begins from. */
+  commitClose(closed: ClosedCycle, final: Reading, next: Reading | null): string | null {
+    const checked = insertReading(this.data.readings, final);
+    if (!checked.ok) return checked.error;
+    const withNext = next ? insertReading(checked.readings, next) : checked;
+    if (!withNext.ok) return withNext.error;
+    this.data = { readings: withNext.readings, closed: [...this.data.closed.filter((item) => item.start !== closed.start), closed].sort((a, b) => (a.start < b.start ? -1 : 1)), draft: null };
+    this.save();
+    return null;
+  }
+}
