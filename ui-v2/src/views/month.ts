@@ -361,7 +361,7 @@ export function mountMonth(store: Store, data: MonthData): MonthView {
     const previousName = model.previous ? monthName(model.previous.month) : "";
     bound(el, "avgName").textContent = `${monthName(month)} average`;
     bound(el, "prevName").textContent = `${previousName} average`;
-    bound(el, "rangeNote").textContent = `One dot per finished day, ${monthName(month)} against ${previousName}. The shaded bar spans lowest to best day. The lowest and best are ringed.`;
+    bound(el, "rangeNote").textContent = `One dot per finished day, ${monthName(month)} against ${previousName}.`;
     const previous = model.previous;
     if (model.forecast && previous && previous.total > 0) {
       const change = Math.round((Math.abs(model.forecast.expected - previous.total) / previous.total) * 100);
