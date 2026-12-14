@@ -102,7 +102,6 @@ export function mountChartCard(store: Store): { el: HTMLElement; update(): void 
       <hr>
       <div class="chead sub" ${groups.length ? "" : "hidden"}>
         <div class="seg" role="group" aria-label="Second chart" data-b="tabs"></div>
-        <span class="dim axisnote">Same time axis as the power chart</span>
       </div>
       <div class="plot" data-b="comp"></div>
       <p class="note" data-b="note"></p>
