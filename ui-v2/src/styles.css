@@ -648,7 +648,7 @@ hr { height: 1px; border: 0; background: var(--line); }
 
 @media (min-width: 1100px) {
   .month { gap: 1rem; grid-template-columns: minmax(23.75rem, 27.5rem) minmax(0, 1fr); grid-template-rows: auto 1fr; grid-template-areas: "summary charts" "tiles charts"; }
-  .m-tiles { align-self: stretch; }
+  .m-tiles, .m-charts { align-self: stretch; }
 }
 @media (max-width: 1099px) {
   .month { grid-template-areas: "summary" "charts" "tiles"; }
