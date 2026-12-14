@@ -54,6 +54,10 @@ timezone = "Asia/Kolkata"
 # Coordinates of the inverter location used to request sunrise and sunset.
 latitude = 12.9716
 longitude = 77.5946
+# Margin (minutes) before sunrise and after sunset for daylight weather pulls.
+# margin_minutes = 30
+# Cadence (minutes) between daytime Open-Meteo refreshes.
+# refresh_minutes = 60
 
 [site]
 # kg of CO2 per kWh of grid electricity displaced, for the CO2 avoided

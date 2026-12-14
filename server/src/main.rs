@@ -12,6 +12,7 @@ mod broadcast;
 mod downsample;
 mod now;
 mod projection;
+mod savings;
 mod sun;
 mod weather;
 #[cfg(test)]
@@ -96,19 +97,14 @@ async fn main() -> Result<()> {
         effective,
     }));
     let weather_notify = Arc::new(tokio::sync::Notify::new());
-    tokio::spawn(weather::refresh_forever(
+    let weather_status = weather::initial_status();
+    tokio::spawn(weather::run_forever(
         store.clone(),
         live.clone(),
         timezone,
         solar_windows.clone(),
         weather_notify.clone(),
-    ));
-    tokio::spawn(weather::refresh_weather_forever(
-        store.clone(),
-        live.clone(),
-        timezone,
-        solar_windows.clone(),
-        weather_notify.clone(),
+        weather_status.clone(),
     ));
 
     let (updates, _) = tokio::sync::broadcast::channel(64);
@@ -124,6 +120,8 @@ async fn main() -> Result<()> {
         curves: projection::CurveCache::default(),
         settings_lock: Arc::new(tokio::sync::Mutex::new(())),
         weather_notify,
+        weather_status,
+        savings_cache: Arc::new(tokio::sync::Mutex::new(None)),
     };
 
     tokio::spawn(poll_forever(state.clone()));

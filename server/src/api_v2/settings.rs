@@ -133,6 +133,8 @@ async fn apply_commit(state: &AppState, commit: SettingsCommit) -> Result<Respon
         }
     }
 
+    *state.savings_cache.lock().await = None;
+
     Ok((etag_headers(&commit.state.etag), Json(commit.state)).into_response())
 }
 
@@ -300,7 +302,10 @@ pub(super) async fn put_ledger_handler(
         .replace_ledger(state.live_base_config(), expected, ledger)
         .await
     {
-        Ok(updated) => (etag_headers(&updated.etag), Json(updated)).into_response(),
+        Ok(updated) => {
+            *state.savings_cache.lock().await = None;
+            (etag_headers(&updated.etag), Json(updated)).into_response()
+        }
         Err(err) => settings_error_response(err),
     }
 }
@@ -311,7 +316,10 @@ pub(super) async fn post_reading_handler(
 ) -> Response {
     let _guard = state.settings_lock.lock().await;
     match state.store.add_meter_reading(reading).await {
-        Ok(updated) => (StatusCode::CREATED, Json(updated)).into_response(),
+        Ok(updated) => {
+            *state.savings_cache.lock().await = None;
+            (StatusCode::CREATED, Json(updated)).into_response()
+        }
         Err(err) => settings_error_response(err),
     }
 }
@@ -322,7 +330,10 @@ pub(super) async fn delete_reading_handler(
 ) -> Response {
     let _guard = state.settings_lock.lock().await;
     match state.store.delete_meter_reading(at).await {
-        Ok(updated) => Json(updated).into_response(),
+        Ok(updated) => {
+            *state.savings_cache.lock().await = None;
+            Json(updated).into_response()
+        }
         Err(err) => settings_error_response(err),
     }
 }
@@ -342,7 +353,10 @@ pub(super) async fn post_cycle_handler(
         .close_cycle(state.live_base_config(), expected, req)
         .await
     {
-        Ok(updated) => (etag_headers(&updated.etag), Json(updated)).into_response(),
+        Ok(updated) => {
+            *state.savings_cache.lock().await = None;
+            (etag_headers(&updated.etag), Json(updated)).into_response()
+        }
         Err(err) => settings_error_response(err),
     }
 }

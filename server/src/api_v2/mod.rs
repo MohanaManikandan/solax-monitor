@@ -16,14 +16,14 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use chrono::{Duration, NaiveDate};
+use chrono::{Duration, NaiveDate, Timelike};
 use serde::Deserialize;
 use solax_api::v2::{
-    ApiVersion, Day, DaySummary, FaultEvent, ForecastResponse, HistorySpan, Now, Registry, Site,
-    WeatherDay, WeatherDaysResponse,
+    ApiVersion, Day, DaySummary, FaultEvent, ForecastResponse, HealthStatus, HistorySpan, Now,
+    Registry, SavingsSummary, Site, WeatherDay, WeatherDaysResponse,
 };
 
-use crate::api::{ApiError, AppState};
+use crate::api::{ApiError, AppState, CachedSavingsSummary};
 use crate::api_v1::{self, DayQuery, DaysQuery};
 use crate::db::Store;
 use crate::{analytics, clock, now, sun};
@@ -40,6 +40,8 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/weather/days", get(weather_days_handler))
         .route("/forecast", get(forecast_handler))
         .route("/faults", get(faults_handler))
+        .route("/health/status", get(health_status_handler))
+        .route("/savings/summary", get(savings_summary_handler))
         .route("/export", get(export::export_v2_handler))
         .route("/settings", get(settings::get_settings_handler))
         .route("/ledger", get(settings::get_ledger_handler))
@@ -196,9 +198,89 @@ async fn version_handler(State(state): State<AppState>) -> Json<ApiVersion> {
             "settings".to_string(),
             "faults".to_string(),
             "export-range".to_string(),
+            "savings-summary".to_string(),
         ],
         read_only: state.config.server.read_only,
+        weather: Some(state.weather_status.read().unwrap().clone()),
     })
+}
+
+async fn health_status_handler(State(state): State<AppState>) -> Json<HealthStatus> {
+    Json(HealthStatus {
+        weather: state.weather_status.read().unwrap().clone(),
+    })
+}
+
+async fn savings_summary_handler(
+    State(state): State<AppState>,
+) -> Result<Json<SavingsSummary>, ApiError> {
+    let now_ts = chrono::Utc::now().timestamp();
+    let interval_secs =
+        i64::try_from(state.config.inverter.poll_interval.as_secs()).unwrap_or(10);
+
+    let mut cache = state.savings_cache.lock().await;
+    if let Some(ref cached) = *cache {
+        if now_ts - cached.fetched_at < interval_secs {
+            return Ok(Json(cached.summary.clone()));
+        }
+    }
+
+    let settings = state
+        .store
+        .settings_state(state.live_base_config())
+        .await?;
+    let timezone = state.config.storage.timezone;
+    let now_local = chrono::DateTime::from_timestamp(now_ts, 0)
+        .unwrap_or_else(chrono::Utc::now)
+        .with_timezone(&timezone);
+    let today = now_local.date_naive();
+    let now_hour = f64::from(now_local.hour()) + f64::from(now_local.minute()) / 60.0;
+
+    let cycle_start =
+        NaiveDate::parse_from_str(&settings.savings.cycle_start, "%Y-%m-%d").unwrap_or(today);
+    let earliest_reading = settings
+        .ledger
+        .readings
+        .first()
+        .and_then(|r| r.at.get(..10))
+        .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+    let from_date = earliest_reading
+        .map_or(cycle_start, |r| cycle_start.min(r))
+        .min(today)
+        .max(today - Duration::days(analytics::MAX_DAYS_PER_V2_REQUEST - 1));
+
+    let summaries =
+        analytics::all_day_summaries(&state.store, &state.registry, from_date, today, today)
+            .await?;
+    let daily_yields: Vec<(NaiveDate, f64)> = summaries
+        .into_iter()
+        .filter_map(|row| {
+            let date = NaiveDate::parse_from_str(&row.date, "%Y-%m-%d").ok()?;
+            let kwh = row.yield_kwh?;
+            Some((date, kwh))
+        })
+        .collect();
+
+    let latest_snapshot = state.store.latest().await?;
+    let life_metric = state.registry.lifetime_yield();
+    let lifetime_kwh = latest_snapshot
+        .as_ref()
+        .and_then(|snap| snap.raw.get(&life_metric.key).copied())
+        .map(|raw| life_metric.scaled(raw));
+
+    let summary = crate::savings::compute_summary(
+        &settings,
+        &daily_yields,
+        today,
+        now_hour,
+        lifetime_kwh,
+        now_ts,
+    );
+    *cache = Some(CachedSavingsSummary {
+        fetched_at: now_ts,
+        summary: summary.clone(),
+    });
+    Ok(Json(summary))
 }
 
 fn history_span(timezone: chrono_tz::Tz, stored: i64, earliest: Option<i64>) -> HistorySpan {

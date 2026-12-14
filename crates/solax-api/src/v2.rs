@@ -15,6 +15,38 @@ pub struct ApiVersion {
     pub features: Vec<String>,
     #[serde(default)]
     pub read_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub weather: Option<WeatherStatus>,
+}
+
+/// Weather ingestion scheduler state for `WeatherStatus`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "v2/")]
+pub enum WeatherIngestState {
+    IdleNight,
+    Waiting,
+    Ok,
+    Error,
+}
+
+/// Weather ingestion observability exposed on `/api/v2/version` and `/api/v2/health/status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "v2/")]
+pub struct WeatherStatus {
+    #[ts(type = "number | null")]
+    pub last_pull_at: Option<i64>,
+    #[ts(type = "number | null")]
+    pub next_pull_at: Option<i64>,
+    pub state: WeatherIngestState,
+}
+
+/// Response from `GET /api/v2/health/status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export_to = "v2/")]
+pub struct HealthStatus {
+    pub weather: WeatherStatus,
 }
 
 /// How far back the readings history goes.
@@ -386,4 +418,24 @@ pub struct ValidationError {
 #[ts(export_to = "v2/")]
 pub struct ValidationErrors {
     pub errors: Vec<ValidationError>,
+}
+
+/// Source cycle used to compute `SavingsSummary`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "v2/")]
+pub enum SavingsBasis {
+    CurrentCycle,
+    LastClosedCycle,
+}
+
+/// Lifetime savings estimate returned by `GET /api/v2/savings/summary`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export_to = "v2/")]
+pub struct SavingsSummary {
+    pub lifetime_saved_inr: Option<f64>,
+    pub effective_rate_inr_per_kwh: Option<f64>,
+    pub basis: Option<SavingsBasis>,
+    #[ts(type = "number")]
+    pub as_of: i64,
 }

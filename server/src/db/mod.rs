@@ -267,6 +267,12 @@ impl Store {
                 precipitation_mm REAL,
                 precipitation_probability_pct REAL,
                 PRIMARY KEY (location_id, valid_at)
+             ) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS weather_finalised_days (
+                location_id  INTEGER NOT NULL REFERENCES inverter_locations(id),
+                local_date   TEXT NOT NULL,
+                finalised_at INTEGER NOT NULL,
+                PRIMARY KEY (location_id, local_date)
              ) WITHOUT ROWID;",
         )?;
         add_weather_columns(&connection)?;
@@ -369,14 +375,22 @@ impl Store {
         Ok(())
     }
 
-    /// Save the latest forecast for each valid hour. Rows from earlier dates
-    /// remain available for historical weather views.
+    /// Save hourly weather, skipping any local date already marked finalised.
     pub fn upsert_weather_hours(&self, location_id: i64, hours: &[WeatherHour]) -> Result<()> {
-        if hours.is_empty() { return Ok(()); }
+        if hours.is_empty() {
+            return Ok(());
+        }
         let mut connection = self.connection.lock().unwrap();
         let transaction = connection.transaction()?;
+        let finalised = finalised_dates_in(&transaction, location_id)?;
         let fetched_at = chrono::Utc::now().timestamp();
         for hour in hours {
+            if let Some(dt) = chrono::DateTime::from_timestamp(hour.valid_at, 0) {
+                let date = dt.with_timezone(&self.timezone).date_naive();
+                if finalised.contains(&date) {
+                    continue;
+                }
+            }
             transaction.execute(
                 "INSERT INTO weather_hourly (
                     location_id, valid_at, fetched_at, temperature_c, apparent_temperature_c,
@@ -415,6 +429,41 @@ impl Store {
         }
         transaction.commit()?;
         Ok(())
+    }
+
+    pub fn mark_weather_day_finalised(
+        &self,
+        location_id: i64,
+        date: NaiveDate,
+        finalised_at: i64,
+    ) -> Result<()> {
+        let connection = self.connection.lock().unwrap();
+        connection.execute(
+            "INSERT INTO weather_finalised_days (location_id, local_date, finalised_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(location_id, local_date) DO UPDATE SET finalised_at = excluded.finalised_at",
+            params![location_id, date.to_string(), finalised_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn finalised_weather_dates(
+        &self,
+        location_id: i64,
+    ) -> Result<std::collections::HashSet<NaiveDate>> {
+        self.with_read_connection(|connection| finalised_dates_in(connection, location_id))
+    }
+
+    pub fn has_weather_hours_for_date(&self, location_id: i64, date: NaiveDate) -> Result<bool> {
+        let (from, to) = crate::clock::day_bounds(self.timezone, date);
+        self.with_read_connection(|connection| {
+            let count: i64 = connection.query_row(
+                "SELECT COUNT(1) FROM weather_hourly WHERE location_id = ?1 AND valid_at >= ?2 AND valid_at <= ?3",
+                params![location_id, from, to],
+                |row| row.get(0),
+            )?;
+            Ok(count > 0)
+        })
     }
 
     pub fn weather_hours(&self, location_id: i64, from: i64, to: i64) -> Result<Vec<WeatherHour>> {
@@ -1285,6 +1334,24 @@ fn solar_schedule_in(
             })
         })
         .transpose()
+}
+
+fn finalised_dates_in(
+    connection: &Connection,
+    location_id: i64,
+) -> Result<std::collections::HashSet<NaiveDate>> {
+    let mut stmt = connection.prepare(
+        "SELECT local_date FROM weather_finalised_days WHERE location_id = ?1",
+    )?;
+    let rows = stmt.query_map(params![location_id], |row| row.get::<_, String>(0))?;
+    let mut set = std::collections::HashSet::new();
+    for row in rows {
+        let raw = row?;
+        if let Ok(date) = NaiveDate::parse_from_str(&raw, "%Y-%m-%d") {
+            set.insert(date);
+        }
+    }
+    Ok(set)
 }
 
 fn weather_hours_in(

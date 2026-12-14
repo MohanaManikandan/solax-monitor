@@ -29,6 +29,12 @@ pub struct LiveConfig {
     pub effective: crate::db::EffectiveConfig,
 }
 
+#[derive(Clone, Debug)]
+pub struct CachedSavingsSummary {
+    pub fetched_at: i64,
+    pub summary: solax_api::v2::SavingsSummary,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
@@ -41,6 +47,8 @@ pub struct AppState {
     pub curves: crate::projection::CurveCache,
     pub settings_lock: Arc<tokio::sync::Mutex<()>>,
     pub weather_notify: Arc<tokio::sync::Notify>,
+    pub weather_status: crate::weather::SharedWeatherStatus,
+    pub savings_cache: Arc<tokio::sync::Mutex<Option<CachedSavingsSummary>>>,
 }
 
 impl AppState {

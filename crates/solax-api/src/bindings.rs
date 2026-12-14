@@ -78,10 +78,11 @@ fn export_v2_types_to(base_dir: &Path) {
     }
     export!(
         ApiVersion, Cleaning, CloseCycleRequest, ClosedCycle, Day, DaySummary, FaultEvent,
-        FaultSeverity, ForecastResponse, HistorySpan, ImpactPageSettings, LedgerData, LedgerDraft,
-        LimitSource, LocationPageSettings, MeterReading, Now, Registry, SavingsSettings,
-        SettingsState, Site, SiteSettings, Slab, SystemPageSettings, TariffKind, TariffPageSettings,
-        ValidationError, ValidationErrors, WeatherDay, WeatherDaysResponse,
+        FaultSeverity, ForecastResponse, HealthStatus, HistorySpan, ImpactPageSettings,
+        LedgerData, LedgerDraft, LimitSource, LocationPageSettings, MeterReading, Now, Registry,
+        SavingsBasis, SavingsSettings, SavingsSummary, SettingsState, Site, SiteSettings, Slab,
+        SystemPageSettings, TariffKind, TariffPageSettings, ValidationError, ValidationErrors,
+        WeatherDay, WeatherDaysResponse, WeatherIngestState, WeatherStatus,
     );
 }
 

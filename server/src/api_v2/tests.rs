@@ -2,9 +2,10 @@
     use chrono::{NaiveDate, TimeZone};
     use solax_api::v2::{
         ApiVersion, Cleaning, CloseCycleRequest, ClosedCycle, Day, DaySummary, FaultEvent,
-        ForecastResponse, ImpactPageSettings, LedgerData, LocationPageSettings, MeterReading, Now,
-        Registry, SavingsSettings, SettingsState, SiteSettings, SystemPageSettings, TariffKind,
-        TariffPageSettings, ValidationErrors, WeatherDaysResponse,
+        ForecastResponse, HealthStatus, ImpactPageSettings, LedgerData, LocationPageSettings,
+        MeterReading, Now, Registry, SavingsBasis, SavingsSettings, SavingsSummary,
+        SettingsState, SiteSettings, SystemPageSettings, TariffKind, TariffPageSettings,
+        ValidationErrors, WeatherDaysResponse, WeatherIngestState,
     };
 
     use crate::test_support::{self, get, SyntheticDay, TOKEN};
@@ -145,6 +146,8 @@
             curves: crate::projection::CurveCache::default(),
             settings_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
             weather_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
+            weather_status: crate::weather::initial_status(),
+            savings_cache: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
         };
 
         let (_, ver_body) = get(&state, "/api/v2/version", Some(TOKEN)).await;
@@ -365,6 +368,8 @@ longitude = 77.5946
             curves: crate::projection::CurveCache::default(),
             settings_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
             weather_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
+            weather_status: crate::weather::initial_status(),
+            savings_cache: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
         };
 
         // Initial GET returns seeded defaults + etag "1".
@@ -909,6 +914,8 @@ longitude = 77.5946
             curves: crate::projection::CurveCache::default(),
             settings_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
             weather_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
+            weather_status: crate::weather::initial_status(),
+            savings_cache: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
         };
         (cfg_path, state)
     }
@@ -1470,4 +1477,126 @@ longitude = 77.5946
         let day: Day = serde_json::from_slice(&day_body).unwrap();
         assert_eq!(day.sunrise_at, crate::now::local_moment(test_support::TIMEZONE, d1, rise));
         assert_eq!(day.sunset_at, crate::now::local_moment(test_support::TIMEZONE, d1, set));
+    }
+
+    #[tokio::test]
+    async fn health_status_version_weather_and_finalised_days_work() {
+        let (_folder, state) = test_support::app_state();
+        let (_, ver_body) = get(&state, "/api/v2/version", Some(TOKEN)).await;
+        let ver: ApiVersion = serde_json::from_slice(&ver_body).unwrap();
+        assert!(ver.features.contains(&"savings-summary".to_string()));
+        assert_eq!(ver.weather.as_ref().unwrap().state, WeatherIngestState::Waiting);
+
+        let (status, hs_body) = get(&state, "/api/v2/health/status", Some(TOKEN)).await;
+        assert_eq!(status, StatusCode::OK);
+        let hs: HealthStatus = serde_json::from_slice(&hs_body).unwrap();
+        assert_eq!(Some(hs.weather), ver.weather);
+
+        // Finalised weather day is immutable against subsequent upserts.
+        let loc_id = state.live_location_id();
+        let d1 = NaiveDate::from_ymd_opt(2026, 9, 20).unwrap();
+        let h_ts = test_support::TIMEZONE
+            .from_local_datetime(&d1.and_hms_opt(10, 0, 0).unwrap())
+            .unwrap()
+            .timestamp();
+        let make_hour = |temp| crate::db::WeatherHour {
+            valid_at: h_ts,
+            fetched_at: h_ts,
+            temperature_c: Some(temp),
+            apparent_temperature_c: None,
+            weather_code: Some(1),
+            is_day: Some(true),
+            shortwave_radiation_w_m2: Some(600.0),
+            direct_radiation_w_m2: None,
+            diffuse_radiation_w_m2: None,
+            uv_index: None,
+            cloud_cover_pct: None,
+            cloud_cover_low_pct: None,
+            cloud_cover_mid_pct: None,
+            cloud_cover_high_pct: None,
+            relative_humidity_pct: None,
+            dew_point_c: None,
+            wind_speed_kmh: None,
+            wind_direction_deg: None,
+            wind_gusts_kmh: None,
+            precipitation_mm: None,
+            precipitation_probability_pct: None,
+        };
+        state.store.upsert_weather_hours(loc_id, &[make_hour(28.0)]).unwrap();
+        state.store.mark_weather_day_finalised(loc_id, d1, h_ts + 3600).unwrap();
+        state.store.upsert_weather_hours(loc_id, &[make_hour(99.0)]).unwrap();
+        let stored = state.store.weather_hours(loc_id, h_ts, h_ts + 1).unwrap();
+        assert_eq!(stored[0].temperature_c, Some(28.0));
+    }
+
+    #[tokio::test]
+    async fn savings_summary_endpoint_computes_caches_and_invalidates_on_mutations() {
+        let (_folder, state) = test_support::app_state();
+        let d1 = NaiveDate::from_ymd_opt(2026, 11, 1).unwrap();
+        let d2 = NaiveDate::from_ymd_opt(2026, 11, 10).unwrap();
+        SyntheticDay::clear(d1).insert(&state.store).await;
+        SyntheticDay::clear(d2).insert(&state.store).await;
+
+        // Without ledger readings, returns null figures.
+        let (status, body) = get(&state, "/api/v2/savings/summary", Some(TOKEN)).await;
+        assert_eq!(status, StatusCode::OK);
+        let empty: SavingsSummary = serde_json::from_slice(&body).unwrap();
+        assert_eq!(empty.lifetime_saved_inr, None);
+        assert_eq!(empty.effective_rate_inr_per_kwh, None);
+        assert_eq!(empty.basis, None);
+
+        // Set tariff cycle_start = 2026-11-01 and insert cycle readings -> invalidates cache immediately.
+        let (_, s_body) = get(&state, "/api/v2/settings", Some(TOKEN)).await;
+        let cur: SettingsState = serde_json::from_slice(&s_body).unwrap();
+        let mut tariff_req = TariffPageSettings {
+            provider_name: cur.provider_name.clone(),
+            tariff: cur.savings.tariff,
+            flat_rate: cur.savings.flat_rate,
+            slabs: cur.savings.slabs.clone(),
+            cycle_months: 2,
+            cycle_start: "2026-11-01".into(),
+            banked0: 0.0,
+            capacity_kw: Some(3.3),
+            cuf: cur.savings.cuf,
+            network_rate: cur.savings.network_rate,
+            domestic_share: cur.savings.domestic_share,
+            gst: cur.savings.gst,
+        };
+        tariff_req.tariff = TariffKind::Flat;
+        tariff_req.flat_rate = 6.5;
+        let (status, t_body) = send_json(
+            &state,
+            Method::PUT,
+            "/api/v2/settings/tariff",
+            Some(serde_json::to_string(&tariff_req).unwrap()),
+            &[("if-match", &format!("\"{}\"", cur.etag))],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let after_tariff: SettingsState = serde_json::from_slice(&t_body).unwrap();
+
+        let ledger = LedgerData {
+            readings: vec![
+                MeterReading { at: "2026-11-01T00:00".into(), imp: 5420.0, exp: 3110.0 },
+                MeterReading { at: "2026-11-10T18:00".into(), imp: 5510.0, exp: 3180.0 },
+            ],
+            closed: vec![],
+            draft: None,
+        };
+        let (status, _) = send_json(
+            &state,
+            Method::PUT,
+            "/api/v2/ledger",
+            Some(serde_json::to_string(&ledger).unwrap()),
+            &[("if-match", &format!("\"{}\"", after_tariff.etag))],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, sum_body) = get(&state, "/api/v2/savings/summary", Some(TOKEN)).await;
+        assert_eq!(status, StatusCode::OK);
+        let summary: SavingsSummary = serde_json::from_slice(&sum_body).unwrap();
+        assert_eq!(summary.basis, Some(SavingsBasis::CurrentCycle));
+        assert!(summary.effective_rate_inr_per_kwh.unwrap() > 0.0);
+        assert!(summary.lifetime_saved_inr.unwrap() > 0.0);
     }

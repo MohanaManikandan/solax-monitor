@@ -70,6 +70,8 @@ pub struct Site {
 pub struct Weather {
     pub latitude: f64,
     pub longitude: f64,
+    pub margin_minutes: u32,
+    pub refresh_minutes: u32,
 }
 
 /// The file exactly as written, before any value is parsed. Every table
@@ -91,6 +93,18 @@ struct ConfigFile {
 struct WeatherTable {
     latitude: f64,
     longitude: f64,
+    #[serde(default = "default_weather_margin_minutes")]
+    margin_minutes: u32,
+    #[serde(default = "default_weather_refresh_minutes")]
+    refresh_minutes: u32,
+}
+
+fn default_weather_margin_minutes() -> u32 {
+    30
+}
+
+fn default_weather_refresh_minutes() -> u32 {
+    60
 }
 
 #[derive(Deserialize)]
@@ -235,6 +249,8 @@ impl ConfigFile {
             weather: Weather {
                 latitude: self.weather.latitude,
                 longitude: self.weather.longitude,
+                margin_minutes: self.weather.margin_minutes,
+                refresh_minutes: self.weather.refresh_minutes,
             },
             leftover_keys,
         })
@@ -357,6 +373,12 @@ impl Config {
             || !(-180.0..=180.0).contains(&self.weather.longitude)
         {
             bail!("weather.longitude must be between -180 and 180");
+        }
+        if self.weather.margin_minutes > 180 {
+            bail!("weather.margin_minutes must be between 0 and 180");
+        }
+        if self.weather.refresh_minutes == 0 || self.weather.refresh_minutes > 720 {
+            bail!("weather.refresh_minutes must be between 1 and 720");
         }
         Ok(())
     }

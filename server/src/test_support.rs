@@ -303,6 +303,8 @@ pub fn app_state() -> (tempfile::TempDir, crate::api::AppState) {
         curves: crate::projection::CurveCache::default(),
         settings_lock: Arc::new(tokio::sync::Mutex::new(())),
         weather_notify: Arc::new(tokio::sync::Notify::new()),
+        weather_status: crate::weather::initial_status(),
+        savings_cache: Arc::new(tokio::sync::Mutex::new(None)),
     };
     (folder, state)
 }
