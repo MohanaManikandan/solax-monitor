@@ -11,7 +11,7 @@ The project is organised as a Rust workspace with a server, shared API types, an
 
 | Path | What it is |
 |---|---|
-| `ui-v2/` | The primary frontend: Home, Month, Year, Health, Savings, and Settings screens built with TypeScript, Vite, and inline SVG charts ([`ui-v2/README.md`](ui-v2/README.md)) |
+| `ui-v2/` | The primary frontend: Home, Month, Year, Savings, Readings, Health, and Settings screens built with TypeScript, Vite, and inline SVG charts ([`ui-v2/README.md`](ui-v2/README.md)) |
 | `server/` | The poller, SQLite store, `/api/v1` and `/api/v2`, and the built `ui-v2/dist` screens it serves |
 | `crates/solax-api/` | The v1 and v2 types sent over the wire, with the TypeScript generated from them in `bindings/` and `bindings/v2/` |
 | `ui/` | Legacy v1 frontend (TypeScript, Vite, and uPlot), retained for reference and [`ui/e2e/README.md`](ui/e2e/README.md) |
@@ -25,17 +25,18 @@ See [`server/README.md`](server/README.md) for server configuration, the metrics
 
 - **Live Telemetry & Conditions (`Home`)**: Real-time AC/DC output, daily power curve with inverter limit and 7-day median overlays, synchronized temperature/voltage/current charts, local irradiance and weather conditions via Open-Meteo, and estimated lifetime savings.
 - **Monthly & Annual Analytics (`Month`, `Year`)**: Interactive generation bar charts, end-of-period projections, specific yield, limit/derating trackers, daily range dot-plots, and click-through navigation to any day or month.
-- **Bill & Payback Tracking (`Savings`)**: Slab-based electricity tariff calculations (including TNEB bi-monthly slabs, networking charges with GST, and banked units), SQLite-backed meter reading logs and cycle closing, and payback progress.
+- **Bill & Payback Tracking (`Savings`)**: Slab-based electricity tariff calculations (including TNEB bi-monthly slabs, networking charges with configurable GST, and banked units), environmental impact metrics, payback progress, and monthly savings, consumption, and self-consumed solar charts.
+- **Meter Readings & Cycle History (`Readings`)**: SQLite-backed import/export meter reading logs, atomic cycle closing with persisted closing registers (`impEnd`, `expEnd`), networking charge breakdowns, and Past cycles totals for consumed, exported, and self-consumed energy alongside cycle savings.
 - **System Diagnostics (`Health`)**: 0-100 health score, energy-loss waterfall (temperature, soiling, inverter/wiring), 30-day performance ratio band, fault event tracking, and panel cleaning reminders.
-- **Settings, Themes & Exports (`Settings` & Footer)**: Server-backed site, tariff, impact, and location settings, Auto/Light/Dark themes, one-click identifier masking (inverter serial and address), and CSV exports for any day, month, or year.
+- **Settings, Themes, Snapshots & Exports (`Settings`, Header & Footer)**: Server-backed site, tariff, impact, and location settings, Auto/Light/Dark themes, one-click identifier masking (inverter serial and address), full-page **Share a snapshot** PNG export (1x/2x/3x with theme and privacy controls), and CSV exports for any day, month, or year.
 
-| Month | Year |
-| :---: | :---: |
-| ![Month view](docs/images/ui-v2-month.png) | ![Year view](docs/images/ui-v2-year.png) |
-
-| Savings | Health | Settings |
+| Month | Year | Health |
 | :---: | :---: | :---: |
-| ![Savings view](docs/images/ui-v2-savings.png) | ![Health view](docs/images/ui-v2-health.png) | ![Settings view](docs/images/ui-v2-settings.png) |
+| ![Month view](docs/images/ui-v2-month.png) | ![Year view](docs/images/ui-v2-year.png) | ![Health view](docs/images/ui-v2-health.png) |
+
+| Savings | Readings | Settings |
+| :---: | :---: | :---: |
+| ![Savings view](docs/images/ui-v2-savings.png) | ![Readings view](docs/images/ui-v2-readings.png) | ![Settings view](docs/images/ui-v2-settings.png) |
 
 ## Architecture
 

@@ -22,7 +22,7 @@ import { financialYearStart } from "../savings/calendar";
 
 export interface SavingsView {
   el: HTMLElement;
-  show(): void;
+  show(page?: "savings" | "readings"): void;
   hide(): void;
   update(): void;
 }
@@ -87,7 +87,6 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
       <div class="sv-a">
         <div class="sv-left">
           <section class="card sv-hero" aria-label="Savings this bill cycle">
-            <div class="sv-ramp-top" aria-hidden="true"></div>
             <div class="sv-hrow"><span class="sv-cap">Saved this bill cycle, after charges</span><span class="sv-small" data-b="cycleLine"></span></div>
             <p class="sv-msg" data-b="heroMsg" hidden></p>
             <div class="sv-hbody" data-b="heroBody">
@@ -160,9 +159,9 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
             </div>
           </section>
           <section class="card sv-past" aria-label="Past cycles">
-            <div class="sv-ch"><h2>Past cycles</h2><span class="sv-small">Saved is after networking charges</span></div>
+            <div class="sv-ch"><h2>Past cycles</h2><span class="sv-small">Units in kWh</span></div>
             <div class="sv-scroll">
-              <div class="sv-pt head"><span>Cycle</span><span class="r">Saved</span><span class="r"><span class="lg">Networking</span><span class="sm">Network</span></span><span class="r"><span class="lg">Banked</span><span class="sm">Bank</span></span></div>
+              <div class="sv-pt head"><span>Cycle</span><span class="r"><span class="lg">Consumed</span><span class="sm">Used</span></span><span class="r"><span class="lg">Exported</span><span class="sm">Export</span></span><span class="r"><span class="lg">Self-used</span><span class="sm">Self</span></span></div>
               <div data-b="past"></div>
             </div>
           </section>
@@ -206,13 +205,12 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
           </div>
           <div class="sv-bkright"><span class="sv-small">Balance at month end</span><div class="sv-plot" data-b="bankChart"></div></div>
         </div>
-        <span class="sv-small sv-foot">Units still banked on 31 Mar are lost. Use them up before then, or they never turn into cash.</span>
       </section>
 
       <div class="sv-charts">
         <section class="card sv-mc" aria-label="Savings by month"><div class="sv-ch"><h2>Savings by month</h2><span class="sv-small" data-b="saveSub"></span></div><div class="sv-plot" data-b="saveChart"></div><span class="sv-small sv-foot" data-b="saveNote"></span></section>
         <section class="card sv-mc" aria-label="Electricity consumption by month"><div class="sv-ch"><h2>Electricity consumption</h2><span class="sv-small" data-b="useSub"></span></div><div class="sv-plot" data-b="useChart"></div><span class="sv-small sv-foot"><span class="lg">Total home use, solar and grid together. </span><span class="sm">Everything your home used, solar and grid together. </span><span data-b="useNote"></span></span></section>
-        <section class="card sv-mc" aria-label="Self-consumed solar by month"><div class="sv-ch"><h2>Self-consumed solar</h2><span class="sv-small">Solar used at home · kWh a month</span></div><div class="sv-plot" data-b="selfChart"></div><span class="sv-small sv-foot"><span class="lg">Solar used directly. </span><span class="sm">Solar you used directly. </span>The rest was exported and banked.</span></section>
+        <section class="card sv-mc" aria-label="Self-consumed solar by month"><div class="sv-ch"><h2>Self-consumed solar</h2><span class="sv-small">kWh a month</span></div><div class="sv-plot" data-b="selfChart"></div><span class="sv-small sv-foot"><span class="lg">Solar used directly. </span><span class="sm">Solar you used directly. </span>The rest was exported and banked.</span></section>
       </div>
     </div>`);
 
@@ -398,7 +396,7 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
     b("co2").innerHTML = impact ? part(impact.tonnes.toFixed(2), "t CO₂") : "–";
     b("trees").innerHTML = impact ? part(units(impact.treeYears), "tree-years") : "–";
     b("km").innerHTML = impact ? part(units(impact.km), "km") : "–";
-    b("factors").innerHTML = `<span class="lg">${tariffNow().gridKgPerKwh} kg CO₂/kWh · ${tariffNow().treeKgPerYear} kg/tree-year · ${tariffNow().carKgPerKm} kg/km · editable in Settings</span><span class="sm">Uses ${tariffNow().gridKgPerKwh} kg CO₂ per kWh for the grid, ${tariffNow().treeKgPerYear} kg a tree a year and ${tariffNow().carKgPerKm} kg a km. All three factors are editable in Settings.</span>`;
+    b("factors").innerHTML = `<span class="lg">${tariffNow().gridKgPerKwh} kg CO₂/kWh · ${tariffNow().treeKgPerYear} kg/tree-year · ${tariffNow().carKgPerKm} kg/km</span><span class="sm">Uses ${tariffNow().gridKgPerKwh} kg CO₂ per kWh for the grid, ${tariffNow().treeKgPerYear} kg a tree a year and ${tariffNow().carKgPerKm} kg a km.</span>`;
 
     // Meter readings.
     b("readings").innerHTML = m.rows.length
@@ -416,11 +414,15 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
     if (m.solarFrom) gap.textContent = `The inverter has readings from ${dayMonthOf(m.solarFrom)} only, so solar made and used at home count from then.`;
 
     // Past cycles.
+    const pastSavings = (item: SavingsModel["past"][number]): string =>
+      `<div class="sv-pm">${item.approximate ? "≈ " : ""}${inr(item.saved)} saved · ${inr(item.network)} networking · ${item.approximate ? "≈ " : ""}${units(item.bank)} banked</div>`;
+    const pastUnit = (value: number | null, extra = ""): string =>
+      `<span class="r ${value === null ? "dim" : extra}">${value === null ? "—" : units(value)}</span>`;
     b("past").innerHTML = m.past.length
       ? m.past
           .map(
             (item) => `<div class="sv-pt"><div class="sv-pc"><span class="sv-pcn">${esc(item.cycle)}</span><span class="sv-small">${esc(item.sub)}</span></div>
-              <span class="r strong">${inr(item.saved)}</span><span class="r dim">${inr(item.network)}</span><span class="r dim">${item.approximate ? "≈ " : ""}${units(item.bank)}</span></div>`,
+              ${pastUnit(item.consumed, "strong")}${pastUnit(item.exported)}${pastUnit(item.selfConsumed)}${pastSavings(item)}</div>`,
           )
           .join("")
       : `<p class="sv-empty">Closed cycles are listed here.</p>`;
@@ -454,10 +456,8 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
     const current = monthly.find((point) => point.month === store.today.slice(0, 7));
     const done = monthly.filter((point) => point.savings !== null && !point.partial);
     const best = done.reduce<MonthlyPoint | null>((top, point) => (!top || (point.savings ?? 0) > (top.savings ?? 0) ? point : top), null);
-    const lastName = [...monthly].reverse().find((point) => point.used !== null)?.name ?? "";
-    b("saveSub").innerHTML = `<span class="lg">Apr to Mar · ₹ thousands</span><span class="sm">Estimate · Apr to ${esc(lastName || "Mar")}</span>`;
-    const y0 = Number(monthly[0].month.slice(0, 4));
-    b("useSub").innerHTML = `<span class="lg">Apr to Mar · kWh a month</span><span class="sm">Apr ${y0} to Mar ${y0 + 1} · kWh a month</span>`;
+    b("saveSub").innerHTML = `<span class="lg">₹ thousands</span><span class="sm">Estimate · ₹ thousands</span>`;
+    b("useSub").textContent = "kWh a month";
     const progress = current && current.partial ? `${current.name} ${current.partial ? "in progress" : ""}.` : "";
     b("saveNote").textContent = best ? `Best month so far: ${best.name}, about ${inr(best.savings ?? 0)}. ${current?.partial ? `${current.name} in progress.` : ""}` : "Monthly figures appear once your readings span a whole month.";
     b("useNote").textContent = progress;
@@ -582,8 +582,14 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
 
   return {
     el,
-    show() {
+    show(page = "savings") {
       visible = true;
+      el.dataset.page = page;
+      const readings = page === "readings";
+      el.querySelector(".sv-title")!.textContent = readings ? "Meter readings" : "Savings";
+      el.querySelector(".sv-sub")!.textContent = readings
+        ? "Enter readings from your TNEB meter and close each billing cycle"
+        : "Estimates from your hand-entered meter readings";
       el.hidden = false;
       stops = readStops();
       if (!atInput.value) atInput.value = nowStamp();

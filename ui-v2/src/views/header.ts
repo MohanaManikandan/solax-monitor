@@ -54,6 +54,7 @@ const TABS: Array<[string, string, boolean]> = [
   ["month", "Month", true],
   ["year", "Year", true],
   ["savings", "Savings", true],
+  ["readings", "Readings", true],
   ["health", "Health", true],
 ];
 

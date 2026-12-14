@@ -185,9 +185,9 @@ hr { height: 1px; border: 0; background: var(--line); }
 
 .topbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
-  gap: 1rem 2rem;
+  gap: 1rem 1.25rem;
 }
 
 .brand { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
@@ -510,13 +510,13 @@ hr { height: 1px; border: 0; background: var(--line); }
   .tile.wide { grid-column: 1 / -1; }
 }
 
-@media (max-width: 1359px) {
+@media (max-width: 1399px) {
   .suntimes { display: none; }
 }
 
 /* ---- tablet and phone ------------------------------------------------- */
 
-@media (max-width: 1099px) {
+@media (max-width: 1199px) {
   .topbar { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "brand status" "tabs tabs"; gap: 0.75rem 1rem; }
   .brand { grid-area: brand; }
   .status { grid-area: status; }
@@ -562,11 +562,7 @@ hr { height: 1px; border: 0; background: var(--line); }
 
 .month { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
 
-/* The hero: a thin line of colour along the top, and a faint wash over all of it. */
-.m-summary { position: relative; display: flex; flex-direction: column; gap: 0.875rem; overflow: hidden; padding: 1.375rem 1.5rem; border-radius: 1.25rem; }
-.m-summary::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--solar); }
-.m-summary::after { content: ""; position: absolute; inset: 0; background: var(--solar); opacity: 0.05; pointer-events: none; }
-.m-summary > * { position: relative; z-index: 1; }
+.m-summary { display: flex; flex-direction: column; gap: 0.875rem; padding: 1.375rem 1.5rem; border-radius: 1.25rem; }
 .m-nav { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .m-nav h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; }
 .m-nav .iconbtn { background: var(--s2); color: var(--t1); }
@@ -650,25 +646,15 @@ hr { height: 1px; border: 0; background: var(--line); }
 .m-prevsw { border-top: 1.5px dotted var(--t3); }
 .m-charts .legend .k { gap: 0.375rem; }
 
-/* Worth a look. */
-.m-insights { display: flex; flex-direction: column; gap: 1rem; padding: 1.5rem; border-radius: 1.25rem; }
-.m-insights .chead .dim { font-size: 0.75rem; color: var(--t3); }
-.m-cards { display: grid; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); }
-.m-card { display: flex; flex-direction: column; gap: 0.625rem; padding: 1rem; border: 1px solid var(--line); border-radius: 0.875rem; background: var(--s2); }
-.m-card h3 { margin: 0; font-size: 0.9375rem; font-weight: 600; }
-.m-card p { color: var(--t2); font-size: 0.8125rem; line-height: 1.5; }
-
-@media (min-width: 640px) { .m-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 1100px) {
-  .month { gap: 1rem; grid-template-columns: minmax(23.75rem, 27.5rem) minmax(0, 1fr); grid-template-rows: auto 1fr auto; grid-template-areas: "summary charts" "tiles charts" "insights insights"; }
+  .month { gap: 1rem; grid-template-columns: minmax(23.75rem, 27.5rem) minmax(0, 1fr); grid-template-rows: auto 1fr; grid-template-areas: "summary charts" "tiles charts"; }
   .m-tiles { align-self: stretch; }
-  .m-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 1099px) {
-  .month { grid-template-areas: "summary" "charts" "tiles" "insights"; }
+  .month { grid-template-areas: "summary" "charts" "tiles"; }
 }
-.m-summary { grid-area: summary; } .m-charts { grid-area: charts; } .m-tiles { grid-area: tiles; } .m-insights { grid-area: insights; }
-@media (max-width: 480px) { .m-charts, .m-insights { padding: 1rem; } .m-tv { font-size: 1.5rem; } .m-tile { padding: 0.875rem; } }
+.m-summary { grid-area: summary; } .m-charts { grid-area: charts; } .m-tiles { grid-area: tiles; }
+@media (max-width: 480px) { .m-charts { padding: 1rem; } .m-tv { font-size: 1.5rem; } .m-tile { padding: 0.875rem; } }
 
 /* ---- hover readout on Home's charts ------------------------------------ */
 
@@ -703,7 +689,6 @@ hr { height: 1px; border: 0; background: var(--line); }
 .y-col { cursor: pointer; outline: none; }
 .y-col:hover path:not(.g-proj), .y-col:focus-visible path:not(.g-proj) { filter: brightness(1.15); }
 .y-col:focus-visible rect { stroke: var(--solar); stroke-width: 2; }
-@media (min-width: 1100px) { .year .m-cards { grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); } }
 .year .m-days-bars i { max-width: 1.5rem; }
 
 /* ---- Savings ----------------------------------------------------------- */
@@ -730,10 +715,7 @@ hr { height: 1px; border: 0; background: var(--line); }
 .sv-ch { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.125rem 0.75rem; }
 .sv-ch h2 { font-size: 1.125rem; font-weight: 600; letter-spacing: -0.01em; }
 
-.sv-hero { position: relative; display: flex; flex-direction: column; gap: 1rem; overflow: hidden; }
-.sv-hero::after { content: ""; position: absolute; inset: 0; background: var(--solar); opacity: 0.12; pointer-events: none; }
-.sv-hero > * { position: relative; z-index: 1; }
-.sv-hero > .sv-ramp-top { position: absolute; inset: 0 0 auto; height: 4px; background: var(--ramp); }
+.sv-hero { display: flex; flex-direction: column; gap: 1rem; }
 .sv-hbody { display: flex; flex-direction: column; gap: 1rem; }
 .sv-hrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .sv-cap { color: var(--t2); font-size: 0.875rem; font-weight: 500; }
@@ -810,11 +792,12 @@ hr { height: 1px; border: 0; background: var(--line); }
 .sv-note { padding: 0.75rem 0.875rem; border: 1px solid var(--line); border-radius: 0.75rem; background: var(--s2); color: var(--t2); font-size: 0.8125rem; line-height: 1.55; }
 .sv-note b { color: var(--t1); }
 .sv-scroll { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; scrollbar-color: var(--line) transparent; scrollbar-gutter: stable; scrollbar-width: thin; }
+.sv-scroll > * { flex: none; }
 .sv-rt, .sv-pt { display: grid; align-items: center; border-top: 1px solid var(--line); font-size: 0.875rem; line-height: 1.3; }
 .sv-rt { grid-template-columns: minmax(0, 1.3fr) repeat(4, 6.875rem); gap: 0.5rem; min-height: 3.5rem; }
-.sv-pt { grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); gap: 0.625rem; min-height: 3.625rem; }
-.sv-rt.head, .sv-pt.head { position: sticky; top: 0; z-index: 1; min-height: 0; padding-bottom: 0.25rem; border: 0; background: var(--s1); color: var(--t3); font-size: 0.6875rem; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; }
-.sv-pt.head { padding-bottom: 0.5rem; }
+.sv-pt { grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); gap: 0.3rem 0.625rem; min-height: 3.625rem; padding: 0.625rem 0; }
+.sv-rt.head, .sv-pt.head { position: sticky; top: 0; z-index: 1; min-height: 0; padding: 0 0 0.25rem; border: 0; background: var(--s1); color: var(--t3); font-size: 0.6875rem; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; }
+.sv-pt.head { padding: 0 0 0.5rem; }
 .sv-rt small { color: var(--t3); font-size: 0.6875rem; }
 .sv-when { display: flex; align-items: center; gap: 0.25rem; min-width: 0; color: var(--t2); white-space: nowrap; }
 .sv-x { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; padding: 0; border: 0; border-radius: 0.375rem; background: transparent; color: var(--t3); opacity: 0; cursor: pointer; }
@@ -823,6 +806,7 @@ hr { height: 1px; border: 0; background: var(--line); }
 @media (pointer: coarse) { .sv-x { opacity: 1; } }
 .sv-pc { display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; }
 .sv-pcn { font-weight: 600; white-space: nowrap; }
+.sv-pm { grid-column: 1 / -1; color: var(--t2); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 .sv-gapnote { padding: 0.5rem 0; }
 .sv-steps { display: flex; flex-direction: column; gap: 0.25rem; color: var(--t2); font-size: 0.8125rem; }
 .sv-steps b { color: var(--t1); }
@@ -869,7 +853,7 @@ hr { height: 1px; border: 0; background: var(--line); }
   .sv-form, .sv-fields { grid-template-columns: minmax(0, 1fr); }
   .sv-rt { grid-template-columns: minmax(0, 1fr) repeat(3, 3.25rem); gap: 0.375rem; min-height: 3.25rem; }
   .sv-rt .solar { display: none; }
-  .sv-pt { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 0.7fr); gap: 0.5rem; }
+  .sv-pt { grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)); gap: 0.3rem 0.5rem; }
   .sv-pay .sv-payrow .sv-small { display: none; }
   .sv-pay .sv-split.row { display: flex; }
   .sv-mc { flex: none; width: 100%; }
@@ -1152,12 +1136,6 @@ a.iconbtn { text-decoration: none; }
 @media (max-width: 480px) {
   /* Best and lowest day are already named by the range strip. */
   .m-tiles [data-tile="best"], .m-tiles [data-tile="lowest"] { display: none; }
-  .m-insights { padding: 0; border: 0; background: transparent; gap: 0.75rem; }
-  .m-insights .chead { padding: 0 0.25rem; }
-  .m-insights .chead .dim { display: none; }
-  .m-cards { gap: 0.625rem; }
-  .m-card { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); column-gap: 0.75rem; row-gap: 0.25rem; align-items: start; padding: 0.875rem; border-radius: 1rem; background: var(--s1); }
-  .m-card .m-ico { grid-row: 1 / span 2; }
 }
 
 /* Savings on a phone: tiles keep their natural height, and the slab names stay on one line. */
@@ -1215,6 +1193,16 @@ a.iconbtn { text-decoration: none; }
 @keyframes dot-pulse { from { r: 9; opacity: 0.4; } }
 .grow .g-area, .grow .g-line, .grow .ghosted-line { transform-box: fill-box; transform-origin: 50% 100%; animation: chart-grow 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .grow .g-dot { animation: dot-pulse 0.7s ease-out; }
+
+/* Savings and Meter readings are separate pages over one model. */
+.sv[data-page="savings"] .sv-b { display: none; }
+.sv[data-page="readings"] > :not(.sv-head):not(.sv-b) { display: none; }
+@media (max-width: 899px) {
+  .sv-meter { height: 36rem; overflow: hidden; }
+  .sv-meter .sv-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+  .sv-past { height: auto; max-height: 26rem; overflow: hidden; }
+  .sv-past .sv-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+}
 
 /* Bars take their time so a rise or fall in output can be seen, with a sweep that shows the direction. */
 .fill, .gfill { transition: width 1.8s cubic-bezier(0.25, 0.8, 0.25, 1); position: relative; overflow: hidden; }

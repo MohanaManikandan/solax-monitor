@@ -75,7 +75,8 @@ export function demoLedger(rows: DaySummary[], settings: SavingsSettings, today:
     const nextStart = nextCycleStart(cycle);
     if (figures) {
       closed.push({
-        start: cycle.start, end: cycle.end, days: cycle.days, baseAt: baseline.at, imp0: baseline.imp, exp0: baseline.exp, bankedIn,
+        start: cycle.start, end: cycle.end, days: cycle.days, baseAt: baseline.at, imp0: baseline.imp, exp0: baseline.exp,
+        impEnd: final.imp, expEnd: final.exp, bankedIn,
         bankedOut: Math.round(figures.bankedEnd), solar: figures.solar, used: figures.usedSoFar, gross: figures.gross,
         network: figures.network.total, saved: figures.saved, eff: figures.eff,
       });

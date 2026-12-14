@@ -171,7 +171,7 @@ test("the lifetime card shows the commissioning date only once it is set", () =>
   expect(lifetimeRows(store).map((row) => row.label)).toEqual(["Rated power"]);
   expect(lifetimeRows(store, "2025-03-12").map((row) => row.label)).toEqual(["In service since", "Rated power"]);
   // Savings: left out when not asked for, empty with a way in when unknown, rounded once it is known.
-  expect(lifetimeRows(store, null, null).at(-1)).toEqual({ label: "Savings, estimated", value: "Add readings", href: "#/savings" });
+  expect(lifetimeRows(store, null, null).at(-1)).toEqual({ label: "Savings, estimated", value: "Add readings", href: "#/readings" });
   expect(lifetimeRows(store, null, 19_437).at(-1)?.value).toBe("≈ ₹19,400");
   expect(lifetimeRows(store, null, 842.4).at(-1)?.value).toBe("≈ ₹842");
   expect(lifetimeRows(store, null, 1_234_567).at(-1)?.value).toBe("≈ ₹12,34,600");

@@ -28,6 +28,8 @@ export interface ClosedCycle {
   baseAt: Stamp;
   imp0: number;
   exp0: number;
+  impEnd?: number;
+  expEnd?: number;
   bankedIn: number;
   bankedOut: number;
   solar: number;
@@ -74,7 +76,17 @@ export function sanitiseLedger(raw: unknown): LedgerData {
       if (!item || typeof item.start !== "string" || typeof item.end !== "string" || typeof item.baseAt !== "string") continue;
       const fields = [item.days, item.imp0, item.exp0, item.bankedIn, item.bankedOut, item.solar, item.used, item.gross, item.network, item.saved];
       if (fields.some((value) => typeof value !== "number" || !Number.isFinite(value))) continue;
-      closed.push({ ...(item as ClosedCycle), eff: typeof item.eff === "number" && Number.isFinite(item.eff) ? item.eff : null });
+      const impEnd = number(item.impEnd);
+      const expEnd = number(item.expEnd);
+      const entry: ClosedCycle = {
+        ...(item as ClosedCycle),
+        eff: typeof item.eff === "number" && Number.isFinite(item.eff) ? item.eff : null,
+      };
+      if (impEnd !== null) entry.impEnd = impEnd;
+      else delete entry.impEnd;
+      if (expEnd !== null) entry.expEnd = expEnd;
+      else delete entry.expEnd;
+      closed.push(entry);
     }
   }
   closed.sort((a, b) => (a.start < b.start ? -1 : 1));

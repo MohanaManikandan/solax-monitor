@@ -5,7 +5,7 @@
  */
 import type { ClosedCycle, Reading } from "./ledger";
 import { cycleFrom, cycleLabel, elapsedDays, nextCycleStart, nextLapse, stampDate, stampLabel, type Cycle, type Stamp } from "./calendar";
-import { daysBetween } from "../periods";
+import { addDays, daysBetween } from "../periods";
 import type { SavingsSettings } from "./settings";
 import { billFor, ladder, networking, rateAt, type LadderRow, type Networking } from "./tariff";
 
@@ -121,6 +121,9 @@ export interface PastRow {
   saved: number;
   network: number;
   bank: number;
+  consumed: number | null;
+  exported: number | null;
+  selfConsumed: number | null;
   current: boolean;
   approximate: boolean;
 }
@@ -243,12 +246,79 @@ export function buildSavings(input: SavingsInput): SavingsModel {
     pct: Math.min(100, Math.max(0, ((daysBetween(fyStart, today) + 1) / span) * 100)),
   };
 
+/** Self-consumed solar for a cycle, allowing small inverter/meter rounding drift. */
+function selfConsumedFor(solar: number, exported: number | null): number | null {
+  if (exported === null || exported < 0) return null;
+  if (solar === 0 && exported === 0) return 0;
+  if (solar > 0 && exported <= solar * 1.02 + 1) return Math.max(0, solar - exported);
+  return null;
+}
+
+/** Resolve exported and self-consumed kWh for a closed cycle, falling back to contiguous readings if `expEnd` predates storage. */
+function closedEnergy(
+  item: ClosedCycle,
+  nextStart: { start: string; exp0: number } | null,
+  readings: Reading[],
+): { consumed: number | null; exported: number | null; selfConsumed: number | null } {
+  const consumed = item.used > 0 || item.imp0 > 0 || item.solar > 0 ? item.used : null;
+  let expEnd: number | null = typeof item.expEnd === "number" && Number.isFinite(item.expEnd) ? item.expEnd : null;
+  if (expEnd === null) {
+    for (let index = readings.length - 1; index >= 0; index--) {
+      const candidate = readings[index];
+      if (candidate.at > item.baseAt && stampDate(candidate.at) <= item.end && candidate.exp >= item.exp0) {
+        expEnd = candidate.exp;
+        break;
+      }
+    }
+  }
+  if (
+    expEnd === null &&
+    nextStart &&
+    (nextStart.start === item.end || nextStart.start === addDays(item.end, 1)) &&
+    nextStart.exp0 >= item.exp0
+  ) {
+    expEnd = nextStart.exp0;
+  }
+  const rawExported = expEnd !== null ? expEnd - item.exp0 : null;
+  const baselined = item.exp0 > 0 || item.imp0 > 0 || (item.solar > 0 && rawExported !== null && rawExported <= item.solar * 1.02 + 1);
+  const exported = rawExported !== null && rawExported >= 0 && baselined ? rawExported : null;
+  return { consumed, exported, selfConsumed: selfConsumedFor(item.solar, exported) };
+}
+
   const past: PastRow[] = [];
   if (figures) {
-    past.push({ cycle: cycleLabel(cycle), sub: `Current · day ${dayIndex} of ${cycle.days}`, saved: figures.saved, network: figures.network.total, bank: figures.bankedEnd, current: true, approximate: true });
+    past.push({
+      cycle: cycleLabel(cycle),
+      sub: `Current · day ${dayIndex} of ${cycle.days}`,
+      saved: figures.saved,
+      network: figures.network.total,
+      bank: figures.bankedEnd,
+      consumed: figures.usedSoFar,
+      exported: figures.dExp,
+      selfConsumed: selfConsumedFor(figures.solar, figures.dExp),
+      current: true,
+      approximate: true,
+    });
   }
-  for (const item of [...input.closed].reverse()) {
-    past.push({ cycle: cycleLabel(item), sub: `${item.days} days`, saved: item.saved, network: item.network, bank: item.bankedOut, current: false, approximate: false });
+  for (let index = input.closed.length - 1; index >= 0; index--) {
+    const item = input.closed[index];
+    const nextClosed = input.closed[index + 1] ?? null;
+    const nextStart = nextClosed
+      ? { start: nextClosed.start, exp0: nextClosed.exp0 }
+      : baseline
+        ? { start: cycle.start, exp0: baseline.exp }
+        : null;
+    const balance = closedEnergy(item, nextStart, input.readings);
+    past.push({
+      cycle: cycleLabel(item),
+      sub: `${item.days} days`,
+      saved: item.saved,
+      network: item.network,
+      bank: item.bankedOut,
+      ...balance,
+      current: false,
+      approximate: false,
+    });
   }
 
   return {
@@ -302,6 +372,8 @@ export function closePreview(input: SavingsInput, model: SavingsModel, finalRead
     baseAt: model.baseline.at,
     imp0: model.baseline.imp,
     exp0: model.baseline.exp,
+    impEnd: finalReading.imp,
+    expEnd: finalReading.exp,
     bankedIn: model.bankedIn,
     bankedOut: figures.bankedEnd,
     solar: figures.solar,

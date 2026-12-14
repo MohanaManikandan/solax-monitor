@@ -36,7 +36,7 @@ export function lifetimeRows(store: Store, commissioned: string | null = null, s
   if (savings !== undefined) {
     rows.push(
       savings === null
-        ? { label: "Savings, estimated", value: "Add readings", href: "#/savings" }
+        ? { label: "Savings, estimated", value: "Add readings", href: "#/readings" }
         : { label: "Savings, estimated", value: `≈ ₹${roundedRupees(savings).toLocaleString("en-IN")}`, href: "#/savings" },
     );
   }

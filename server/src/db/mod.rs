@@ -281,6 +281,8 @@ impl Store {
         connection
             .execute_batch(settings::CREATE_TABLES)
             .map_err(|error| explain_read_only(error.into(), path))?;
+        settings::add_missing_columns(&connection)
+            .map_err(|error| explain_read_only(error.into(), path))?;
 
         let store = Self {
             connection: Arc::new(Mutex::new(connection)),
