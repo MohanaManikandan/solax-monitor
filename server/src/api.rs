@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
 
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
@@ -21,21 +22,53 @@ use crate::metrics::{fault_code_label, run_mode_label, Registry};
 
 const COOKIE_NAME: &str = "solax_token";
 
+#[derive(Clone, Debug)]
+pub struct LiveConfig {
+    pub location_id: i64,
+    pub base: Arc<Config>,
+    pub effective: crate::db::EffectiveConfig,
+}
+
+#[derive(Clone, Debug)]
+pub struct CachedSavingsSummary {
+    pub fetched_at: i64,
+    pub summary: solax_api::v2::SavingsSummary,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
+    pub config_path: Option<PathBuf>,
     pub registry: Arc<Registry>,
     pub store: Store,
-    pub location_id: i64,
-    pub solar_windows: Arc<std::sync::RwLock<BTreeMap<NaiveDate, Window>>>,
+    pub live: Arc<RwLock<LiveConfig>>,
+    pub solar_windows: Arc<RwLock<BTreeMap<NaiveDate, Window>>>,
     pub updates: broadcast::Sender<Arc<solax_api::LiveEvent>>,
     pub curves: crate::projection::CurveCache,
+    pub settings_lock: Arc<tokio::sync::Mutex<()>>,
+    pub weather_notify: Arc<tokio::sync::Notify>,
+    pub weather_status: crate::weather::SharedWeatherStatus,
+    pub savings_cache: Arc<tokio::sync::Mutex<Option<CachedSavingsSummary>>>,
+}
+
+impl AppState {
+    pub fn live_config(&self) -> LiveConfig {
+        self.live.read().unwrap().clone()
+    }
+
+    pub fn live_location_id(&self) -> i64 {
+        self.live.read().unwrap().location_id
+    }
+
+    pub fn live_base_config(&self) -> Arc<Config> {
+        self.live.read().unwrap().base.clone()
+    }
 }
 
 /// The built screens. Missing until the UI has been built once, in which
 /// case the page answers 404 and the API still works.
 #[derive(rust_embed::Embed)]
-#[folder = "../ui/dist/"]
+#[folder = "../ui-v2/dist/"]
 #[allow_missing = true]
 struct Assets;
 
@@ -48,6 +81,7 @@ pub fn router(state: AppState) -> Router {
 
     let protected = page
         .nest("/api/v1", crate::api_v1::routes())
+        .nest("/api/v2", crate::api_v2::routes(state.clone()))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             require_token,
@@ -223,9 +257,9 @@ pub(crate) fn error_codes(raw: &str) -> Vec<String> {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct RangeQuery {
-    from: Option<i64>,
-    to: Option<i64>,
-    date: Option<String>,
+    pub(crate) from: Option<i64>,
+    pub(crate) to: Option<i64>,
+    pub(crate) date: Option<String>,
 }
 
 impl RangeQuery {
@@ -248,12 +282,67 @@ impl RangeQuery {
 /// Quote a CSV field when it carries a comma, a quote or a newline. A fault
 /// row lists several codes in one cell, so this is load bearing rather than
 /// precautionary.
-fn csv_field(value: &str) -> String {
+pub(crate) fn csv_field(value: &str) -> String {
     if value.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", value.replace('"', "\"\""))
     } else {
         value.to_string()
     }
+}
+
+pub(crate) fn format_local_moment(ts: i64, timezone: Tz) -> String {
+    chrono::DateTime::from_timestamp(ts, 0)
+        .map(|utc| utc.with_timezone(&timezone))
+        .map(|local| local.format("%Y-%m-%d %H:%M:%S %Z").to_string())
+        .unwrap_or_default()
+}
+
+pub(crate) fn append_raw_csv_header(out: &mut String, registry: &Registry) {
+    out.push_str("timestamp");
+    for metric in registry.metrics() {
+        out.push(',');
+        out.push_str(&metric.key);
+    }
+    // Faults sit outside Data, so they need columns of their own. Both the
+    // numbers and their names go out: the numbers survive a rename here, the
+    // names are what a reader can act on.
+    out.push_str(",error_codes,error_names\n");
+}
+
+pub(crate) fn append_snapshot_csv_row(
+    out: &mut String,
+    snapshot: &crate::db::Snapshot,
+    registry: &Registry,
+    timezone: Tz,
+) {
+    let moment = format_local_moment(snapshot.ts, timezone);
+    out.push_str(&csv_field(&moment));
+    for metric in registry.metrics() {
+        out.push(',');
+        if let Some(&raw) = snapshot.raw.get(&metric.key) {
+            if registry.is_run_mode(metric) {
+                out.push_str(&csv_field(&run_mode_label(raw)));
+            } else {
+                out.push_str(&format!(
+                    "{:.*}",
+                    metric.decimals as usize,
+                    metric.scaled(raw)
+                ));
+            }
+        }
+    }
+
+    let codes = snapshot
+        .error
+        .as_deref()
+        .map(error_codes)
+        .unwrap_or_default();
+    let names: Vec<String> = codes.iter().map(|code| fault_code_label(code)).collect();
+    out.push(',');
+    out.push_str(&csv_field(&codes.join(",")));
+    out.push(',');
+    out.push_str(&csv_field(&names.join(", ")));
+    out.push('\n');
 }
 
 pub(crate) async fn export_handler(
@@ -263,48 +352,10 @@ pub(crate) async fn export_handler(
     let (from, to) = range.resolve(state.config.storage.timezone);
     let snapshots = state.store.history(from, to).await?;
 
-    let mut out = String::from("timestamp");
-    for metric in state.registry.metrics() {
-        out.push(',');
-        out.push_str(&metric.key);
-    }
-    // Faults sit outside Data, so they need columns of their own. Both the
-    // numbers and their names go out: the numbers survive a rename here, the
-    // names are what a reader can act on.
-    out.push_str(",error_codes,error_names\n");
-
+    let mut out = String::new();
+    append_raw_csv_header(&mut out, &state.registry);
     for snapshot in &snapshots {
-        let moment = chrono::DateTime::from_timestamp(snapshot.ts, 0)
-            .map(|utc| utc.with_timezone(&state.config.storage.timezone))
-            .map(|local| local.format("%Y-%m-%d %H:%M:%S %Z").to_string())
-            .unwrap_or_default();
-        out.push_str(&csv_field(&moment));
-        for metric in state.registry.metrics() {
-            out.push(',');
-            if let Some(&raw) = snapshot.raw.get(&metric.key) {
-                if state.registry.is_run_mode(metric) {
-                    out.push_str(&csv_field(&run_mode_label(raw)));
-                } else {
-                    out.push_str(&format!(
-                        "{:.*}",
-                        metric.decimals as usize,
-                        metric.scaled(raw)
-                    ));
-                }
-            }
-        }
-
-        let codes = snapshot
-            .error
-            .as_deref()
-            .map(error_codes)
-            .unwrap_or_default();
-        let names: Vec<String> = codes.iter().map(|code| fault_code_label(code)).collect();
-        out.push(',');
-        out.push_str(&csv_field(&codes.join(",")));
-        out.push(',');
-        out.push_str(&csv_field(&names.join(", ")));
-        out.push('\n');
+        append_snapshot_csv_row(&mut out, snapshot, &state.registry, state.config.storage.timezone);
     }
 
     Ok((

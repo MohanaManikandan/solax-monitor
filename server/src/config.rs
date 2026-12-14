@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
@@ -44,6 +44,8 @@ pub struct Server {
     #[serde(default = "default_bind")]
     pub bind: String,
     pub token: String,
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -58,12 +60,18 @@ pub struct Site {
     pub co2_kg_per_kwh: f64,
     /// The panels' combined peak power, when known.
     pub panel_kwp: Option<f64>,
+    /// Commissioning date (`YYYY-MM-DD`), when configured.
+    pub commissioned_on: Option<String>,
+    /// Electricity utility/provider display name, when configured.
+    pub provider_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct Weather {
     pub latitude: f64,
     pub longitude: f64,
+    pub margin_minutes: u32,
+    pub refresh_minutes: u32,
 }
 
 /// The file exactly as written, before any value is parsed. Every table
@@ -85,6 +93,18 @@ struct ConfigFile {
 struct WeatherTable {
     latitude: f64,
     longitude: f64,
+    #[serde(default = "default_weather_margin_minutes")]
+    margin_minutes: u32,
+    #[serde(default = "default_weather_refresh_minutes")]
+    refresh_minutes: u32,
+}
+
+fn default_weather_margin_minutes() -> u32 {
+    30
+}
+
+fn default_weather_refresh_minutes() -> u32 {
+    60
 }
 
 #[derive(Deserialize)]
@@ -136,6 +156,10 @@ struct SiteTable {
     /// The panels' combined peak power, which specific yield divides by.
     #[serde(default)]
     panel_kwp: Option<f64>,
+    #[serde(default)]
+    commissioned_on: Option<String>,
+    #[serde(default)]
+    provider_name: Option<String>,
 }
 
 impl Default for SiteTable {
@@ -143,6 +167,8 @@ impl Default for SiteTable {
         Self {
             co2_kg_per_kwh: default_co2_kg_per_kwh(),
             panel_kwp: None,
+            commissioned_on: None,
+            provider_name: None,
         }
     }
 }
@@ -217,10 +243,14 @@ impl ConfigFile {
             site: Site {
                 co2_kg_per_kwh: self.site.co2_kg_per_kwh,
                 panel_kwp: self.site.panel_kwp,
+                commissioned_on: self.site.commissioned_on,
+                provider_name: self.site.provider_name.map(|s| s.trim().to_string()),
             },
             weather: Weather {
                 latitude: self.weather.latitude,
                 longitude: self.weather.longitude,
+                margin_minutes: self.weather.margin_minutes,
+                refresh_minutes: self.weather.refresh_minutes,
             },
             leftover_keys,
         })
@@ -324,6 +354,16 @@ impl Config {
                 bail!("site.panel_kwp must be a number above zero");
             }
         }
+        if let Some(date) = &self.site.commissioned_on {
+            if chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err() {
+                bail!("site.commissioned_on {date:?} must be YYYY-MM-DD");
+            }
+        }
+        if let Some(provider) = &self.site.provider_name {
+            if provider.trim().is_empty() {
+                bail!("site.provider_name must not be empty when set");
+            }
+        }
         if !self.weather.latitude.is_finite()
             || !(-90.0..=90.0).contains(&self.weather.latitude)
         {
@@ -334,8 +374,188 @@ impl Config {
         {
             bail!("weather.longitude must be between -180 and 180");
         }
+        if self.weather.margin_minutes > 180 {
+            bail!("weather.margin_minutes must be between 0 and 180");
+        }
+        if self.weather.refresh_minutes == 0 || self.weather.refresh_minutes > 720 {
+            bail!("weather.refresh_minutes must be between 1 and 720");
+        }
         Ok(())
     }
+}
+
+/// Overrides written back to `config.toml` when edited via `/api/v2/settings`.
+#[derive(Debug, Default, Clone)]
+pub struct ConfigPatch {
+    pub latitude: Option<Option<f64>>,
+    pub longitude: Option<Option<f64>>,
+    pub rating_kw: Option<Option<f64>>,
+    pub max_output_kw: Option<Option<f64>>,
+    pub panel_kwp: Option<Option<f64>>,
+    pub co2_kg_per_kwh: Option<f64>,
+    pub commissioned_on: Option<Option<String>>,
+    pub provider_name: Option<Option<String>>,
+}
+
+/// Render and validate an updated `config.toml` in memory without writing disk yet.
+pub fn render_overrides(path: &Path, patch: &ConfigPatch) -> Result<(Config, String)> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("reading {} to persist settings", path.display()))?;
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .with_context(|| format!("parsing {} as TOML", path.display()))?;
+
+    let ensure_table = |doc: &mut toml_edit::DocumentMut, name: &str| {
+        if !doc.contains_key(name) {
+            doc[name] = toml_edit::Item::Table(toml_edit::Table::new());
+        }
+    };
+
+    if let Some(Some(lat)) = patch.latitude {
+        ensure_table(&mut doc, "weather");
+        doc["weather"]["latitude"] = toml_edit::value(lat);
+    }
+    if let Some(Some(lon)) = patch.longitude {
+        ensure_table(&mut doc, "weather");
+        doc["weather"]["longitude"] = toml_edit::value(lon);
+    }
+
+    if let Some(rating) = &patch.rating_kw {
+        ensure_table(&mut doc, "inverter");
+        match rating {
+            Some(rating_kw) => {
+                doc["inverter"]["rating_kw"] = toml_edit::value(*rating_kw);
+                let current_max = doc["inverter"]
+                    .get("max_output_kw")
+                    .and_then(|item| item.as_float().or_else(|| item.as_integer().map(|v| v as f64)));
+                if let Some(max_kw) = current_max {
+                    if max_kw < *rating_kw && patch.max_output_kw.is_none() {
+                        doc["inverter"]["max_output_kw"] = toml_edit::value(*rating_kw);
+                    }
+                }
+            }
+            None => {
+                if let Some(table) = doc["inverter"].as_table_mut() {
+                    table.remove("rating_kw");
+                }
+            }
+        }
+    }
+
+    if let Some(max_out) = &patch.max_output_kw {
+        ensure_table(&mut doc, "inverter");
+        match max_out {
+            Some(max_kw) => doc["inverter"]["max_output_kw"] = toml_edit::value(*max_kw),
+            None => {
+                if let Some(table) = doc["inverter"].as_table_mut() {
+                    table.remove("max_output_kw");
+                }
+            }
+        }
+    }
+
+    // Keep an explicit `derated_output_kw` valid relative to the effective limit;
+    // if lowered below it, drop the stale override so the default 75% applies.
+    if let Some(inverter_table) = doc.get_mut("inverter").and_then(|i| i.as_table_mut()) {
+        let effective_rating = inverter_table
+            .get("rating_kw")
+            .and_then(|item| item.as_float().or_else(|| item.as_integer().map(|v| v as f64)))
+            .unwrap_or_else(default_rating_kw);
+        let effective_max = inverter_table
+            .get("max_output_kw")
+            .and_then(|item| item.as_float().or_else(|| item.as_integer().map(|v| v as f64)))
+            .unwrap_or(effective_rating);
+        if let Some(derated) = inverter_table
+            .get("derated_output_kw")
+            .and_then(|item| item.as_float().or_else(|| item.as_integer().map(|v| v as f64)))
+        {
+            if derated >= effective_max {
+                inverter_table.remove("derated_output_kw");
+            }
+        }
+    }
+
+    if let Some(panel_kwp) = &patch.panel_kwp {
+        ensure_table(&mut doc, "site");
+        match panel_kwp {
+            Some(kwp) => doc["site"]["panel_kwp"] = toml_edit::value(*kwp),
+            None => {
+                if let Some(table) = doc["site"].as_table_mut() {
+                    table.remove("panel_kwp");
+                }
+            }
+        }
+    }
+    if let Some(co2) = patch.co2_kg_per_kwh {
+        ensure_table(&mut doc, "site");
+        doc["site"]["co2_kg_per_kwh"] = toml_edit::value(co2);
+    }
+    if let Some(commissioned) = &patch.commissioned_on {
+        ensure_table(&mut doc, "site");
+        match commissioned {
+            Some(date) => doc["site"]["commissioned_on"] = toml_edit::value(date.as_str()),
+            None => {
+                if let Some(table) = doc["site"].as_table_mut() {
+                    table.remove("commissioned_on");
+                }
+            }
+        }
+    }
+    if let Some(provider) = &patch.provider_name {
+        ensure_table(&mut doc, "site");
+        match provider {
+            Some(name) => doc["site"]["provider_name"] = toml_edit::value(name.as_str()),
+            None => {
+                if let Some(table) = doc["site"].as_table_mut() {
+                    table.remove("provider_name");
+                }
+            }
+        }
+    }
+
+    let rendered = doc.to_string();
+    let parsed = parse(&rendered).context("validating updated config.toml before write")?;
+    Ok((parsed, rendered))
+}
+
+/// Atomically write pre-validated `config.toml` contents using a unique temp file.
+pub fn write_rendered_config(path: &Path, rendered: &str) -> Result<()> {
+    use std::io::Write as _;
+
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let perms = std::fs::metadata(path).ok().map(|m| m.permissions());
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".config.toml.tmp.")
+        .tempfile_in(parent)
+        .with_context(|| format!("creating temp config in {}", parent.display()))?;
+    tmp.write_all(rendered.as_bytes())
+        .with_context(|| format!("writing temp config for {}", path.display()))?;
+    tmp.flush()
+        .with_context(|| format!("flushing temp config for {}", path.display()))?;
+    if let Some(perms) = perms {
+        let _ = std::fs::set_permissions(tmp.path(), perms);
+    }
+    tmp.persist(path)
+        .map_err(|e| anyhow::Error::from(e.error))
+        .with_context(|| format!("replacing {}", path.display()))?;
+    Ok(())
+}
+
+/// Update `config.toml` in-place while preserving comments and formatting.
+#[cfg(test)]
+pub fn persist_overrides(path: &Path, patch: &ConfigPatch) -> Result<Config> {
+    let (parsed, rendered) = render_overrides(path, patch)?;
+    write_rendered_config(path, &rendered)?;
+    Ok(parsed)
+}
+
+/// Whether `err` indicates `config.toml` or its directory is read-only / unwritable.
+pub fn is_read_only_fs_error(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
+            io.kind() == std::io::ErrorKind::PermissionDenied || io.raw_os_error() == Some(30)
+        })
+    })
 }
 
 #[cfg(test)]
@@ -439,5 +659,49 @@ longitude = 77.5946
         let text = format!("{MINIMAL}\n[site]\nco2_kg_per_kwh = -1.0\n");
         let error = parse(&text).unwrap_err();
         assert!(format!("{error:#}").contains("site.co2_kg_per_kwh"), "{error:#}");
+    }
+
+    #[test]
+    fn site_commissioned_on_and_provider_name_validate() {
+        let valid = format!("{MINIMAL}\n[site]\ncommissioned_on = \"2025-05-18\"\nprovider_name = \"TNEB\"\n");
+        let parsed = parse(&valid).unwrap();
+        assert_eq!(parsed.site.commissioned_on.as_deref(), Some("2025-05-18"));
+        assert_eq!(parsed.site.provider_name.as_deref(), Some("TNEB"));
+
+        let bad_date = format!("{MINIMAL}\n[site]\ncommissioned_on = \"18-05-2025\"\n");
+        assert!(format!("{:#}", parse(&bad_date).unwrap_err()).contains("site.commissioned_on"));
+
+        let empty_provider = format!("{MINIMAL}\n[site]\nprovider_name = \"  \"\n");
+        assert!(format!("{:#}", parse(&empty_provider).unwrap_err()).contains("site.provider_name"));
+    }
+
+    #[test]
+    fn persist_overrides_updates_toml_preserving_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let raw = format!("# Keep this comment\n{MINIMAL}");
+        std::fs::write(&path, raw).unwrap();
+
+        persist_overrides(
+            &path,
+            &ConfigPatch {
+                latitude: Some(Some(13.0827)),
+                longitude: Some(Some(80.2707)),
+                panel_kwp: Some(Some(3.665)),
+                commissioned_on: Some(Some("2025-05-18".into())),
+                provider_name: Some(Some("TNEB".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let updated = std::fs::read_to_string(&path).unwrap();
+        assert!(updated.contains("# Keep this comment"));
+        let reparsed = parse(&updated).unwrap();
+        assert_eq!(reparsed.weather.latitude, 13.0827);
+        assert_eq!(reparsed.weather.longitude, 80.2707);
+        assert_eq!(reparsed.site.panel_kwp, Some(3.665));
+        assert_eq!(reparsed.site.commissioned_on.as_deref(), Some("2025-05-18"));
+        assert_eq!(reparsed.site.provider_name.as_deref(), Some("TNEB"));
     }
 }

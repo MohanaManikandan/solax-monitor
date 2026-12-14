@@ -1,10 +1,10 @@
-# The screens. Node builds ui/dist, which the server embeds at compile time.
+# The screens. Node builds ui-v2/dist, which the server embeds at compile time.
 FROM node:26-alpine AS ui
-WORKDIR /build/ui
-COPY ui/package.json ui/package-lock.json ./
+WORKDIR /build/ui-v2
+COPY ui-v2/package.json ui-v2/package-lock.json ./
 RUN npm ci
 COPY crates/solax-api/bindings /build/crates/solax-api/bindings
-COPY ui ./
+COPY ui-v2 ./
 RUN npm run build
 
 # Build stage. musl-dev is what the bundled SQLite needs to compile.
@@ -25,7 +25,7 @@ RUN mkdir -p crates/solax-api/src server/src \
  && rm -rf crates/solax-api/src server/src
 COPY crates crates
 COPY server server
-COPY --from=ui /build/ui/dist ui/dist
+COPY --from=ui /build/ui-v2/dist ui-v2/dist
 # The real sources keep their own, older times, so cargo would take the
 # stand-ins built a moment ago as current and ship them. Touched, they build.
 RUN touch crates/solax-api/src/lib.rs server/src/main.rs \

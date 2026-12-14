@@ -39,6 +39,8 @@ allow_public_address = false
 
 [server]
 bind = "0.0.0.0:8080"
+# Set true to disable all /api/v2 write endpoints (returns 403).
+# read_only = false
 
 # Every request needs this token. Pass it once as ?token=... and it is
 # stored in a cookie. Generate with: openssl rand -hex 16
@@ -52,6 +54,10 @@ timezone = "Asia/Kolkata"
 # Coordinates of the inverter location used to request sunrise and sunset.
 latitude = 12.9716
 longitude = 77.5946
+# Margin (minutes) before sunrise and after sunset for daylight weather pulls.
+# margin_minutes = 30
+# Cadence (minutes) between daytime Open-Meteo refreshes.
+# refresh_minutes = 60
 
 [site]
 # kg of CO2 per kWh of grid electricity displaced, for the CO2 avoided
@@ -62,3 +68,9 @@ co2_kg_per_kwh = 0.71
 # 610 Wp panels and one 615 Wp make 3.665 kWp. Leave out to divide by the
 # inverter's rating instead.
 panel_kwp = 3.665
+
+# Date the installation was commissioned (YYYY-MM-DD), shown on Home.
+# commissioned_on = "2025-05-18"
+
+# Electricity utility / provider label shown read-only on Tariff settings.
+# provider_name = "TNEB"

@@ -34,7 +34,7 @@ pub fn today(tz: Tz) -> NaiveDate {
 /// The hours of the local day worth polling. Outside them the inverter has
 /// powered down and the dongle stops answering, so every request is a failure
 /// and a warning line for nothing.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
     pub from: NaiveTime,
     pub until: NaiveTime,
