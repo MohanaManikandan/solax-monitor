@@ -151,7 +151,7 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
               <button type="submit" class="sv-btn">${icon("check", 16)} Add reading</button>
             </form>
             <p class="sv-err" role="alert" data-b="addError" hidden></p>
-            <div class="sv-note">The inverter only sees solar. Read the TNEB meter now and then and enter import and export here, and the app works out what you used.<span class="sm"> <b>TNEB nets the units against each other and carries any surplus forward as units. It never pays cash for exported units</b>, so surplus is shown as banked units, not rupees.</span></div>
+            <div class="sv-note">The inverter only sees solar. Read the TNEB meter now and then and enter import and export here, and the app works out what you used.</div>
             <div class="sv-scroll">
               <div class="sv-rt head"><span>Reading</span><span class="r">Import</span><span class="r">Export</span><span class="r solar">Solar made</span><span class="r"><span class="lg">Total Consumption</span><span class="sm">Used</span></span></div>
               <div data-b="readings"></div>
@@ -456,7 +456,7 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
     const current = monthly.find((point) => point.month === store.today.slice(0, 7));
     const done = monthly.filter((point) => point.savings !== null && !point.partial);
     const best = done.reduce<MonthlyPoint | null>((top, point) => (!top || (point.savings ?? 0) > (top.savings ?? 0) ? point : top), null);
-    b("saveSub").innerHTML = `<span class="lg">₹ thousands</span><span class="sm">Estimate · ₹ thousands</span>`;
+    b("saveSub").textContent = "₹ thousands";
     b("useSub").textContent = "kWh a month";
     const progress = current && current.partial ? `${current.name} ${current.partial ? "in progress" : ""}.` : "";
     b("saveNote").textContent = best ? `Best month so far: ${best.name}, about ${inr(best.savings ?? 0)}. ${current?.partial ? `${current.name} in progress.` : ""}` : "Monthly figures appear once your readings span a whole month.";
