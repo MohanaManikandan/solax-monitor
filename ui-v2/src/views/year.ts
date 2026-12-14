@@ -337,7 +337,7 @@ export function mountYear(store: Store, data: YearData): YearView {
     const fullMonths = model.months.filter((entry) => entry.state === "full");
     bound(el, "avgLegend").textContent = fullMonths.length ? `Average full month · ${Math.round(fullMonths.reduce((sum, entry) => sum + entry.total, 0) / fullMonths.length)}` : "Average full month";
     bound(el, "rateNote").textContent = rateNote(model) + (model.average !== null ? ` ${model.year} average ${model.average.toFixed(1)} ${unit}/day (dashed).` : "");
-    bound(el, "rangeNote").textContent = `One dot per day across ${model.completed} days. The bar spans each month's lowest to best day. The lowest and best are ringed.`;
+    bound(el, "rangeNote").textContent = `One dot per day across ${model.completed} days.`;
     paintCharts();
   }
 
