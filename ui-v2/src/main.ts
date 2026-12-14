@@ -110,7 +110,7 @@ async function start(): Promise<void> {
     else month.hide();
     if (route.name === "year") year.show(route.year);
     else year.hide();
-    if (route.name === "savings") savings.show();
+    if (route.name === "savings" || route.name === "readings") savings.show(route.name);
     else savings.hide();
     if (route.name === "health") health.show();
     else health.hide();

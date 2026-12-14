@@ -144,7 +144,9 @@ test("months come from the readings, and gaps stay empty", () => {
 
 test("the savings route", () => {
   expect(parseRoute("#/savings")).toEqual({ name: "savings" });
+  expect(parseRoute("#/readings")).toEqual({ name: "readings" });
   expect(hrefOf({ name: "savings" })).toBe("#/savings");
+  expect(hrefOf({ name: "readings" })).toBe("#/readings");
 });
 
 test("month bar charts draw at three sizes and with no data", () => {

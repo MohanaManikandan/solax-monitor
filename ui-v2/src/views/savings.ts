@@ -22,7 +22,7 @@ import { financialYearStart } from "../savings/calendar";
 
 export interface SavingsView {
   el: HTMLElement;
-  show(): void;
+  show(page?: "savings" | "readings"): void;
   hide(): void;
   update(): void;
 }
@@ -582,8 +582,14 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
 
   return {
     el,
-    show() {
+    show(page = "savings") {
       visible = true;
+      el.dataset.page = page;
+      const readings = page === "readings";
+      el.querySelector(".sv-title")!.textContent = readings ? "Meter readings" : "Savings";
+      el.querySelector(".sv-sub")!.textContent = readings
+        ? "Enter readings from your TNEB meter and close each billing cycle"
+        : "Estimates from your hand-entered meter readings";
       el.hidden = false;
       stops = readStops();
       if (!atInput.value) atInput.value = nowStamp();
