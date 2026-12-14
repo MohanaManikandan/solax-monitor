@@ -123,7 +123,7 @@ export function mountConditions(store: Store): { el: HTMLElement; update(): void
           `Direct ${num(current.direct_radiation_w_m2)} · Diffuse ${num(current.diffuse_radiation_w_m2)}`,
           `<span class="vleft"><span class="vicon sun">${icon("irradiance", 56)}</span><span class="vnum">${num(irradiance)}<small>W/m²</small></span></span>
            <span class="vright"><span class="vpct sun">${ratio === null ? "—" : Math.round(ratio * 100) + "%"}</span><small class="dim">of expected output</small></span>`,
-          `<div class="cmp"><span>Expected</span><div class="bar"><i class="ramp ghosted" style="width:100%"></i></div><span class="r">${expected === null ? "—" : "≈ " + num(expected, 1) + " kW"}</span></div>
+          `<div class="cmp"><span>Expected</span><div class="bar"><i class="ramp ghosted" style="width:${expected !== null && expected > 0.05 ? 100 : 0}%"></i></div><span class="r">${expected === null ? "—" : "≈ " + num(expected, 1) + " kW"}</span></div>
            <div class="cmp strong"><span>Actual</span><div class="bar"><i class="ramp" style="width:${ratio === null ? 0 : clamp(ratio * 100, 0, 100).toFixed(0)}%;background-size:${ratio === null || ratio <= 0 ? 100 : (10000 / clamp(ratio * 100, 1, 100)).toFixed(0)}% 100%"></i></div><span class="r">${actual === null ? "—" : num(actual, 2) + " kW"}</span></div>`,
           "",
         ),
