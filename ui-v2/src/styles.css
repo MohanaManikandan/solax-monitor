@@ -241,6 +241,9 @@ hr { height: 1px; border: 0; background: var(--line); }
 .sunmark.rise svg { color: var(--solarT); }
 .sunmark.set svg { color: var(--heat); }
 .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--t3); }
+.sleepico { display: none; }
+.pill[data-sleep="true"] .dot { display: none; }
+.pill[data-sleep="true"] .sleepico { display: inline-flex; color: var(--t2); }
 .pill[data-kind="ok"] .dot { background: var(--ok); }
 .pill[data-kind="ok"] { color: var(--t1); }
 .pill[data-kind="warn"] .dot { background: var(--warn); }
@@ -530,6 +533,11 @@ hr { height: 1px; border: 0; background: var(--line); }
   .tab { gap: 0.4rem; padding: 0 0.6rem; }
   .hero-foot { flex-wrap: wrap; }
   .cmp { grid-template-columns: 3.4rem minmax(0, 1fr) 3.6rem; }
+}
+
+@media (max-width: 520px) {
+  .status .pill[data-sleep="true"] { width: 2.25rem; padding: 0; justify-content: center; }
+  .status .pill[data-sleep="true"] [data-b="linkText"] { display: none; }
 }
 
 .tabbar { display: none; }
