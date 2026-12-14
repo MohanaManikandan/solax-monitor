@@ -6,7 +6,7 @@ import { onThemeChange } from "../lib/theme";
 import { icon } from "../lib/icons";
 import { addMonths, clampMonth, dayMonth, monthName, monthOf, monthTitle } from "../month/calendar";
 import type { MonthData } from "../month/data";
-import { buildMonth, insightsFor, type MonthModel } from "../month/model";
+import { buildMonth, type MonthModel } from "../month/model";
 import { tilesFor, valueParts } from "../month/tiles";
 import type { Store } from "../store";
 
@@ -146,11 +146,6 @@ export function mountMonth(store: Store, data: MonthData): MonthView {
         <div class="chead"><h2>Daily range</h2><span class="dim" data-b="rangeNote"></span></div>
         <div class="plot m-plot" data-b="range"></div>
       </section>
-
-      <section class="card m-insights" data-b="insights" hidden>
-        <div class="chead"><h2>Worth a look</h2><span class="dim">Computed from this month's readings</span></div>
-        <div class="m-cards" data-b="cards"></div>
-      </section>
     </div>`);
 
   const summary = el.querySelector(".m-summary") as HTMLElement;
@@ -167,8 +162,6 @@ export function mountMonth(store: Store, data: MonthData): MonthView {
   const dailyEl = bound(el, "daily");
   const cumulativeEl = bound(el, "cumulative");
   const rangeEl = bound(el, "range");
-  const insightsEl = bound(el, "insights");
-  const cardsEl = bound(el, "cards");
 
   let month = monthOf(store.today);
   let rows: DaySummary[] = [];
@@ -264,16 +257,6 @@ export function mountMonth(store: Store, data: MonthData): MonthView {
         : renderRange({ width, k, model, stops, unit });
   };
 
-  const paintInsights = (current: MonthModel) => {
-    const items = insightsFor(current, { limitW: cfg.limitW, ratingW: cfg.ratingW, decimals, unit });
-    insightsEl.hidden = items.length === 0;
-    cardsEl.replaceChildren(
-      ...items.map((item) =>
-        html(`<article class="m-card"><span class="m-ico" data-kind="${item.kind}">${line(item.icon, 18)}</span><h3>${esc(item.title)}</h3><p>${esc(item.body)}</p></article>`),
-      ),
-    );
-  };
-
   const paintForecast = (current: MonthModel) => {
     const forecast = current.forecast;
     const box = bound(el, "forecast");
@@ -310,7 +293,6 @@ export function mountMonth(store: Store, data: MonthData): MonthView {
       emptyText.textContent = `The day history could not be loaded (${error}). It is tried again when you come back to this screen.`;
       tilesEl.hidden = true;
       charts.hidden = true;
-      insightsEl.hidden = true;
       return;
     }
     if (status === "loading") {
@@ -331,7 +313,6 @@ export function mountMonth(store: Store, data: MonthData): MonthView {
       nearest.textContent = `Go to ${monthTitle(target)}`;
       tilesEl.hidden = true;
       charts.hidden = true;
-      insightsEl.hidden = true;
       return;
     }
     body.hidden = false;
@@ -391,7 +372,6 @@ export function mountMonth(store: Store, data: MonthData): MonthView {
     } else {
       bound(el, "cumNote").textContent = "";
     }
-    paintInsights(model);
     paintCharts();
   }
 

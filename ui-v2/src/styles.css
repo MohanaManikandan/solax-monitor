@@ -646,25 +646,15 @@ hr { height: 1px; border: 0; background: var(--line); }
 .m-prevsw { border-top: 1.5px dotted var(--t3); }
 .m-charts .legend .k { gap: 0.375rem; }
 
-/* Worth a look. */
-.m-insights { display: flex; flex-direction: column; gap: 1rem; padding: 1.5rem; border-radius: 1.25rem; }
-.m-insights .chead .dim { font-size: 0.75rem; color: var(--t3); }
-.m-cards { display: grid; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); }
-.m-card { display: flex; flex-direction: column; gap: 0.625rem; padding: 1rem; border: 1px solid var(--line); border-radius: 0.875rem; background: var(--s2); }
-.m-card h3 { margin: 0; font-size: 0.9375rem; font-weight: 600; }
-.m-card p { color: var(--t2); font-size: 0.8125rem; line-height: 1.5; }
-
-@media (min-width: 640px) { .m-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 1100px) {
-  .month { gap: 1rem; grid-template-columns: minmax(23.75rem, 27.5rem) minmax(0, 1fr); grid-template-rows: auto 1fr auto; grid-template-areas: "summary charts" "tiles charts" "insights insights"; }
+  .month { gap: 1rem; grid-template-columns: minmax(23.75rem, 27.5rem) minmax(0, 1fr); grid-template-rows: auto 1fr; grid-template-areas: "summary charts" "tiles charts"; }
   .m-tiles { align-self: stretch; }
-  .m-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 1099px) {
-  .month { grid-template-areas: "summary" "charts" "tiles" "insights"; }
+  .month { grid-template-areas: "summary" "charts" "tiles"; }
 }
-.m-summary { grid-area: summary; } .m-charts { grid-area: charts; } .m-tiles { grid-area: tiles; } .m-insights { grid-area: insights; }
-@media (max-width: 480px) { .m-charts, .m-insights { padding: 1rem; } .m-tv { font-size: 1.5rem; } .m-tile { padding: 0.875rem; } }
+.m-summary { grid-area: summary; } .m-charts { grid-area: charts; } .m-tiles { grid-area: tiles; }
+@media (max-width: 480px) { .m-charts { padding: 1rem; } .m-tv { font-size: 1.5rem; } .m-tile { padding: 0.875rem; } }
 
 /* ---- hover readout on Home's charts ------------------------------------ */
 
@@ -699,7 +689,6 @@ hr { height: 1px; border: 0; background: var(--line); }
 .y-col { cursor: pointer; outline: none; }
 .y-col:hover path:not(.g-proj), .y-col:focus-visible path:not(.g-proj) { filter: brightness(1.15); }
 .y-col:focus-visible rect { stroke: var(--solar); stroke-width: 2; }
-@media (min-width: 1100px) { .year .m-cards { grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); } }
 .year .m-days-bars i { max-width: 1.5rem; }
 
 /* ---- Savings ----------------------------------------------------------- */
@@ -1147,12 +1136,6 @@ a.iconbtn { text-decoration: none; }
 @media (max-width: 480px) {
   /* Best and lowest day are already named by the range strip. */
   .m-tiles [data-tile="best"], .m-tiles [data-tile="lowest"] { display: none; }
-  .m-insights { padding: 0; border: 0; background: transparent; gap: 0.75rem; }
-  .m-insights .chead { padding: 0 0.25rem; }
-  .m-insights .chead .dim { display: none; }
-  .m-cards { gap: 0.625rem; }
-  .m-card { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); column-gap: 0.75rem; row-gap: 0.25rem; align-items: start; padding: 0.875rem; border-radius: 1rem; background: var(--s1); }
-  .m-card .m-ico { grid-row: 1 / span 2; }
 }
 
 /* Savings on a phone: tiles keep their natural height, and the slab names stay on one line. */

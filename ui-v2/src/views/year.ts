@@ -11,7 +11,7 @@ import { valueParts } from "../month/tiles";
 import type { Store } from "../store";
 import { addYears, clampYear, yearOf } from "../year/calendar";
 import type { YearData } from "../year/data";
-import { buildYear, yearInsights, type YearModel } from "../year/model";
+import { buildYear, type YearModel } from "../year/model";
 import { yearTiles } from "../year/tiles";
 import { line } from "./month";
 
@@ -130,11 +130,6 @@ export function mountYear(store: Store, data: YearData): YearView {
         <div class="chead"><h2>Daily range</h2><span class="dim" data-b="rangeNote"></span></div>
         <div class="plot m-plot" data-b="range"></div>
       </section>
-
-      <section class="card m-insights" data-b="insights" hidden>
-        <div class="chead"><h2>Worth a look</h2><span class="dim" data-b="insightNote"></span></div>
-        <div class="m-cards" data-b="cards"></div>
-      </section>
     </div>`);
 
   const summary = el.querySelector(".m-summary") as HTMLElement;
@@ -151,8 +146,6 @@ export function mountYear(store: Store, data: YearData): YearView {
   const monthlyEl = bound(el, "monthly");
   const perDayEl = bound(el, "perday");
   const rangeEl = bound(el, "range");
-  const insightsEl = bound(el, "insights");
-  const cardsEl = bound(el, "cards");
 
   let year = yearOf(store.today);
   let rows: DaySummary[] = [];
@@ -260,16 +253,6 @@ export function mountYear(store: Store, data: YearData): YearView {
     bound(el, "sProj").style.width = pct(end);
   };
 
-  const paintInsights = (current: YearModel) => {
-    const items = yearInsights(current, { decimals, unit });
-    insightsEl.hidden = items.length === 0;
-    cardsEl.style.setProperty("--cols", String(Math.min(4, Math.max(1, items.length))));
-    bound(el, "insightNote").textContent = `Computed from ${current.completed} days of readings`;
-    cardsEl.replaceChildren(
-      ...items.map((item) => html(`<article class="m-card"><span class="m-ico" data-kind="${item.kind}">${line(item.icon === "cloud" ? "cloud" : item.icon, 18)}</span><h3>${esc(item.title)}</h3><p>${esc(item.body)}</p></article>`)),
-    );
-  };
-
   function paint(): void {
     const earliest = yearOf(store.earliestDate());
     const latest = yearOf(store.today);
@@ -286,7 +269,6 @@ export function mountYear(store: Store, data: YearData): YearView {
       emptyText.textContent = `The day history could not be loaded (${error}). It is tried again when you come back to this screen.`;
       tilesEl.hidden = true;
       charts.hidden = true;
-      insightsEl.hidden = true;
       return;
     }
     if (status === "loading") {
@@ -307,7 +289,6 @@ export function mountYear(store: Store, data: YearData): YearView {
       nearest.textContent = `Go to ${target}`;
       tilesEl.hidden = true;
       charts.hidden = true;
-      insightsEl.hidden = true;
       return;
     }
     body.hidden = false;
@@ -357,7 +338,6 @@ export function mountYear(store: Store, data: YearData): YearView {
     bound(el, "avgLegend").textContent = fullMonths.length ? `Average full month · ${Math.round(fullMonths.reduce((sum, entry) => sum + entry.total, 0) / fullMonths.length)}` : "Average full month";
     bound(el, "rateNote").textContent = rateNote(model) + (model.average !== null ? ` ${model.year} average ${model.average.toFixed(1)} ${unit}/day (dashed).` : "");
     bound(el, "rangeNote").textContent = `One dot per day across ${model.completed} days. The bar spans each month's lowest to best day. The lowest and best are ringed.`;
-    paintInsights(model);
     paintCharts();
   }
 
