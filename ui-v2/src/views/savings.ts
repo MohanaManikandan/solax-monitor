@@ -456,10 +456,8 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
     const current = monthly.find((point) => point.month === store.today.slice(0, 7));
     const done = monthly.filter((point) => point.savings !== null && !point.partial);
     const best = done.reduce<MonthlyPoint | null>((top, point) => (!top || (point.savings ?? 0) > (top.savings ?? 0) ? point : top), null);
-    const lastName = [...monthly].reverse().find((point) => point.used !== null)?.name ?? "";
-    b("saveSub").innerHTML = `<span class="lg">Apr to Mar · ₹ thousands</span><span class="sm">Estimate · Apr to ${esc(lastName || "Mar")}</span>`;
-    const y0 = Number(monthly[0].month.slice(0, 4));
-    b("useSub").innerHTML = `<span class="lg">Apr to Mar · kWh a month</span><span class="sm">Apr ${y0} to Mar ${y0 + 1} · kWh a month</span>`;
+    b("saveSub").innerHTML = `<span class="lg">₹ thousands</span><span class="sm">Estimate · ₹ thousands</span>`;
+    b("useSub").textContent = "kWh a month";
     const progress = current && current.partial ? `${current.name} ${current.partial ? "in progress" : ""}.` : "";
     b("saveNote").textContent = best ? `Best month so far: ${best.name}, about ${inr(best.savings ?? 0)}. ${current?.partial ? `${current.name} in progress.` : ""}` : "Monthly figures appear once your readings span a whole month.";
     b("useNote").textContent = progress;
