@@ -363,7 +363,7 @@ export function mountYear(store: Store, data: YearData): YearView {
 
   if (typeof ResizeObserver === "function") new ResizeObserver(() => paintCharts()).observe(monthlyEl);
   onThemeChange(() => {
-    stops = readStops();
+    stops = readStops(el);
     paintCharts();
   });
 
@@ -373,7 +373,7 @@ export function mountYear(store: Store, data: YearData): YearView {
       visible = true;
       el.hidden = false;
       const wanted = target ?? yearOf(store.today);
-      stops = readStops();
+      stops = readStops(el);
       if (wanted !== year || loadedFor !== `${wanted}|${store.today}`) {
         year = wanted;
         void load();
@@ -387,6 +387,7 @@ export function mountYear(store: Store, data: YearData): YearView {
     },
     update() {
       if (!visible) return;
+      stops = readStops(el);
       if (loadedFor !== `${year}|${store.today}`) void load();
       else if (status === "ready") {
         const key = `${store.revision}|${store.now?.today.yield_kwh}|${store.now?.today.peak_power_w}|${JSON.stringify(store.now?.projection)}`;
