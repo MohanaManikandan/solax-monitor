@@ -27,6 +27,8 @@ import { Ledger } from "./savings/ledger";
 import { YearData } from "./year/data";
 import { mountLifetime } from "./views/lifetime";
 import { mountPanels } from "./views/panels";
+import { createSnapshotCapturer } from "./snapshot/render";
+import { mountSnapshot } from "./views/snapshot";
 
 function banner(message: string): HTMLElement {
   return html(`<p class="banner" role="alert">${esc(message)}</p>`);
@@ -60,21 +62,27 @@ async function start(): Promise<void> {
   const points = Math.round(Math.min(2400, Math.max(600, window.innerWidth * 0.8)));
   const store = new Store(transport, registry, points);
   const settings = new SettingsStore(store, !demo, transport, initialSettings, version?.read_only ?? false);
-  const header = mountHeader(store, settings);
-  const hero = mountHero(store);
+  const monthData = new MonthData(transport);
+  const yearData = new YearData(transport);
   const savingsData = new SavingsData(transport);
   const ledger = await Ledger.connect(!demo, transport, initialSettings, settings);
   const useSummary = !demo && Boolean(version?.features.includes("savings-summary"));
   const lifetimeSavings = new LifetimeSavings(store, savingsData, settings, ledger, demo, useSummary);
+  const capturer = createSnapshotCapturer({ store, settings, monthData, yearData, lifetimeSavings });
+  const snapshotModal = mountSnapshot(store, settings, capturer);
+  const openSnapshot = () => snapshotModal.open();
+
+  const header = mountHeader(store, settings, openSnapshot);
+  const hero = mountHero(store);
   const lifetime = mountLifetime(store, settings, lifetimeSavings);
   const chart = mountChartCard(store);
   const panels = mountPanels(store);
   const conditions = mountConditions(store);
   const footer = mountFooter(store);
-  const month = mountMonth(store, new MonthData(transport));
-  const year = mountYear(store, new YearData(transport));
+  const month = mountMonth(store, monthData);
+  const year = mountYear(store, yearData);
   const savings = mountSavings(store, savingsData, settings, ledger);
-  const settingsView = mountSettings(store, settings);
+  const settingsView = mountSettings(store, settings, openSnapshot);
   const health = mountHealth(store, new HealthData(transport), settings);
 
   const top = html(`<div class="row-a"></div>`);
@@ -82,7 +90,7 @@ async function start(): Promise<void> {
   const page = html(`<main class="page"></main>`);
   page.append(header.el, top, panels.el, conditions.el, month.el, year.el, savings.el, settingsView.el, health.el, footer.el);
   const homeEls = [top, panels.el, conditions.el];
-  app.replaceChildren(page);
+  app.replaceChildren(page, snapshotModal.el);
 
   const applyRoute = () => {
     const route = parseRoute(location.hash);

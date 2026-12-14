@@ -133,9 +133,9 @@ const DATA = `
   </div>
   <div class="st-btns">
     <button type="button" class="st-btn" disabled title="Arrives with Share and Export">${icon("download", 16)} Export data as CSV…</button>
-    <button type="button" class="st-btn" disabled title="Arrives with Share and Export">${icon("camera", 16)} Take a full-page snapshot…</button>
+    <button type="button" class="st-btn" data-b="snap">${icon("camera", 16)} Take a full-page snapshot…</button>
   </div>
-  <span class="st-h st-note">Range export and snapshots arrive with the Share and Export screen. Today's CSV is still on the footer of Home.</span>`;
+  <span class="st-h st-note">Range export arrives with Share and Export. Today's CSV is still on the footer of Home.</span>`;
 
 const DISPLAY = `
   <div class="st-list">
@@ -149,7 +149,7 @@ const BODIES: Record<SectionId, string> = { system: SYSTEM, tariff: TARIFF, impa
 
 const clone = (form: Form): Form => JSON.parse(JSON.stringify(form)) as Form;
 
-export function mountSettings(store: Store, settings: SettingsStore): SettingsView {
+export function mountSettings(store: Store, settings: SettingsStore, onSnapshot?: () => void): SettingsView {
   const cfg = store.cfg;
   const subHint = settings.readOnly
     ? "Read-only server"
@@ -174,7 +174,7 @@ export function mountSettings(store: Store, settings: SettingsStore): SettingsVi
             <div class="st-group">${SECTIONS.map((section) => `<a class="st-row" href="#/settings/${section.id}"><span class="st-ico">${icon(section.icon, 18)}</span><span class="st-rc"><b>${esc(section.label)}</b><span data-sum="${section.id}"></span></span><span class="st-chev">${icon("next", 18)}</span></a>`).join("")}</div>
             <div class="st-group">
               <div class="st-row off" aria-disabled="true"><span class="st-ico">${icon("download", 18)}</span><span class="st-rc"><b>Export data</b><span>CSV · choose range and columns</span></span><span class="st-chev">${icon("next", 18)}</span></div>
-              <div class="st-row off" aria-disabled="true"><span class="st-ico">${icon("camera", 18)}</span><span class="st-rc"><b>Share a snapshot</b><span>Full-page image of the dashboard</span></span><span class="st-chev">${icon("next", 18)}</span></div>
+              <button type="button" class="st-row" data-b="snapRow"><span class="st-ico">${icon("camera", 18)}</span><span class="st-rc"><b>Share a snapshot</b><span>Full-page image of the dashboard</span></span><span class="st-chev">${icon("next", 18)}</span></button>
             </div>
           </div>
           <div class="st-secs">${SECTIONS.map((section) => card(section.id, BODIES[section.id])).join("")}</div>
@@ -376,6 +376,10 @@ export function mountSettings(store: Store, settings: SettingsStore): SettingsVi
 
   el.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
+    if (target.closest('[data-b="snap"], [data-b="snapRow"]')) {
+      onSnapshot?.();
+      return;
+    }
     const segButton = target.closest<HTMLButtonElement>("[data-seg] button");
     if (segButton) {
       const key = (segButton.parentElement as HTMLElement).dataset.seg as keyof Form;
