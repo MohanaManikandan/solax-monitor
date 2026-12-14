@@ -7,3 +7,5 @@ ui/dist
 ui/node_modules
 ui-v2/dist
 ui-v2/node_modules
+SPEC.md
+BACKEND-SPEC.md
