@@ -161,7 +161,7 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
           <section class="card sv-past" aria-label="Past cycles">
             <div class="sv-ch"><h2>Past cycles</h2><span class="sv-small">Units in kWh</span></div>
             <div class="sv-scroll">
-              <div class="sv-pt head"><span>Cycle</span><span class="r"><span class="lg">Consumed</span><span class="sm">Used</span></span><span class="r"><span class="lg">Exported</span><span class="sm">Export</span></span><span class="r"><span class="lg">Self-used</span><span class="sm">Self</span></span></div>
+              <div class="sv-pt head"><span>Cycle</span><span class="r"><span class="lg">Imported</span><span class="sm">Imp</span></span><span class="r"><span class="lg">Exported</span><span class="sm">Exp</span></span><span class="r"><span class="lg">Solar made</span><span class="sm">Solar</span></span><span class="r"><span class="lg">Self-used</span><span class="sm">Self</span></span></div>
               <div data-b="past"></div>
             </div>
           </section>
@@ -422,7 +422,7 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
       ? m.past
           .map(
             (item) => `<div class="sv-pt"><div class="sv-pc"><span class="sv-pcn">${esc(item.cycle)}</span><span class="sv-small">${esc(item.sub)}</span></div>
-              ${pastUnit(item.consumed, "strong")}${pastUnit(item.exported)}${pastUnit(item.selfConsumed)}${pastSavings(item)}</div>`,
+              ${pastUnit(item.imported)}${pastUnit(item.exported)}${pastUnit(item.solar)}${pastUnit(item.selfConsumed, "strong")}${pastSavings(item)}</div>`,
           )
           .join("")
       : `<p class="sv-empty">Closed cycles are listed here.</p>`;

@@ -121,7 +121,8 @@ export interface PastRow {
   saved: number;
   network: number;
   bank: number;
-  consumed: number | null;
+  solar: number | null;
+  imported: number | null;
   exported: number | null;
   selfConsumed: number | null;
   current: boolean;
@@ -173,6 +174,68 @@ const KM_STEP = 100;
 export function cycleReadings(readings: Reading[], cycle: Cycle): Reading[] {
   const from = `${cycle.start}T00:00`;
   return readings.filter((item) => item.at >= from);
+}
+
+/** Self-consumed solar for a cycle, allowing small inverter/meter rounding drift. */
+function selfConsumedFor(solar: number, exported: number | null): number | null {
+  if (exported === null || exported < 0) return null;
+  if (solar === 0 && exported === 0) return 0;
+  if (solar > 0 && exported <= solar * 1.02 + 1) return Math.max(0, solar - exported);
+  return null;
+}
+
+function resolveRegisterEnd(
+  explicit: number | undefined,
+  startVal: number,
+  nextVal: number | null,
+  item: ClosedCycle,
+  nextStart: string | null,
+  readings: Reading[],
+  pick: (r: Reading) => number,
+): number | null {
+  if (typeof explicit === "number" && Number.isFinite(explicit)) return explicit;
+  for (let index = readings.length - 1; index >= 0; index--) {
+    const candidate = readings[index];
+    const value = pick(candidate);
+    if (candidate.at > item.baseAt && stampDate(candidate.at) <= item.end && value >= startVal) return value;
+  }
+  if (
+    nextVal !== null &&
+    nextStart !== null &&
+    (nextStart === item.end || nextStart === addDays(item.end, 1)) &&
+    nextVal >= startVal
+  ) {
+    return nextVal;
+  }
+  return null;
+}
+
+/** Resolve solar, imported, exported, and self-consumed kWh for a closed cycle, falling back to contiguous readings if `impEnd`/`expEnd` predate storage. */
+function closedEnergy(
+  item: ClosedCycle,
+  nextStart: { start: string; imp0: number; exp0: number } | null,
+  readings: Reading[],
+): { solar: number | null; imported: number | null; exported: number | null; selfConsumed: number | null } {
+  const hasStart = item.imp0 > 0 || item.exp0 > 0;
+  const solar = item.solar > 0 || hasStart ? item.solar : null;
+  const impEnd = resolveRegisterEnd(item.impEnd, item.imp0, nextStart?.imp0 ?? null, item, nextStart?.start ?? null, readings, (r) => r.imp);
+  const expEnd = resolveRegisterEnd(item.expEnd, item.exp0, nextStart?.exp0 ?? null, item, nextStart?.start ?? null, readings, (r) => r.exp);
+  const rawImported = impEnd !== null ? impEnd - item.imp0 : null;
+  const rawExported = expEnd !== null ? expEnd - item.exp0 : null;
+  const realZeroBaseline =
+    item.solar > 0 &&
+    rawImported !== null &&
+    rawExported !== null &&
+    rawExported <= item.solar * 1.02 + 1 &&
+    Math.abs(item.solar + rawImported - rawExported - item.used) <= 2;
+  const imported = rawImported !== null && rawImported >= 0 && (hasStart || realZeroBaseline) ? rawImported : null;
+  const exported =
+    rawExported !== null &&
+    rawExported >= 0 &&
+    (hasStart || (item.solar > 0 && rawExported <= item.solar * 1.02 + 1))
+      ? rawExported
+      : null;
+  return { solar, imported, exported, selfConsumed: selfConsumedFor(item.solar, exported) };
 }
 
 export function buildSavings(input: SavingsInput): SavingsModel {
@@ -246,45 +309,6 @@ export function buildSavings(input: SavingsInput): SavingsModel {
     pct: Math.min(100, Math.max(0, ((daysBetween(fyStart, today) + 1) / span) * 100)),
   };
 
-/** Self-consumed solar for a cycle, allowing small inverter/meter rounding drift. */
-function selfConsumedFor(solar: number, exported: number | null): number | null {
-  if (exported === null || exported < 0) return null;
-  if (solar === 0 && exported === 0) return 0;
-  if (solar > 0 && exported <= solar * 1.02 + 1) return Math.max(0, solar - exported);
-  return null;
-}
-
-/** Resolve exported and self-consumed kWh for a closed cycle, falling back to contiguous readings if `expEnd` predates storage. */
-function closedEnergy(
-  item: ClosedCycle,
-  nextStart: { start: string; exp0: number } | null,
-  readings: Reading[],
-): { consumed: number | null; exported: number | null; selfConsumed: number | null } {
-  const consumed = item.used > 0 || item.imp0 > 0 || item.solar > 0 ? item.used : null;
-  let expEnd: number | null = typeof item.expEnd === "number" && Number.isFinite(item.expEnd) ? item.expEnd : null;
-  if (expEnd === null) {
-    for (let index = readings.length - 1; index >= 0; index--) {
-      const candidate = readings[index];
-      if (candidate.at > item.baseAt && stampDate(candidate.at) <= item.end && candidate.exp >= item.exp0) {
-        expEnd = candidate.exp;
-        break;
-      }
-    }
-  }
-  if (
-    expEnd === null &&
-    nextStart &&
-    (nextStart.start === item.end || nextStart.start === addDays(item.end, 1)) &&
-    nextStart.exp0 >= item.exp0
-  ) {
-    expEnd = nextStart.exp0;
-  }
-  const rawExported = expEnd !== null ? expEnd - item.exp0 : null;
-  const baselined = item.exp0 > 0 || item.imp0 > 0 || (item.solar > 0 && rawExported !== null && rawExported <= item.solar * 1.02 + 1);
-  const exported = rawExported !== null && rawExported >= 0 && baselined ? rawExported : null;
-  return { consumed, exported, selfConsumed: selfConsumedFor(item.solar, exported) };
-}
-
   const past: PastRow[] = [];
   if (figures) {
     past.push({
@@ -293,7 +317,8 @@ function closedEnergy(
       saved: figures.saved,
       network: figures.network.total,
       bank: figures.bankedEnd,
-      consumed: figures.usedSoFar,
+      solar: figures.solar,
+      imported: figures.dImp,
       exported: figures.dExp,
       selfConsumed: selfConsumedFor(figures.solar, figures.dExp),
       current: true,
@@ -304,9 +329,9 @@ function closedEnergy(
     const item = input.closed[index];
     const nextClosed = input.closed[index + 1] ?? null;
     const nextStart = nextClosed
-      ? { start: nextClosed.start, exp0: nextClosed.exp0 }
+      ? { start: nextClosed.start, imp0: nextClosed.imp0, exp0: nextClosed.exp0 }
       : baseline
-        ? { start: cycle.start, exp0: baseline.exp }
+        ? { start: cycle.start, imp0: baseline.imp, exp0: baseline.exp }
         : null;
     const balance = closedEnergy(item, nextStart, input.readings);
     past.push({

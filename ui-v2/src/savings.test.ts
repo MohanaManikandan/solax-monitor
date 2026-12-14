@@ -178,11 +178,11 @@ test("the demo ledger is consistent and always accepted by the checks", () => {
   expect(sample.banked0).toBeGreaterThanOrEqual(0);
   const model = buildSavings({ ...input({ settings: { ...s, banked0: sample.banked0 }, readings: sample.data.readings, closed: sample.data.closed, today: "2026-12-13", solarAt: makeSolarAt(rows, "2026-12-13", 12) }) });
   expect(model.status).toBe("ready");
-  expect(model.past[0]).toMatchObject({ current: true, consumed: expect.any(Number), exported: expect.any(Number), selfConsumed: expect.any(Number) });
-  expect(model.past[1]).toMatchObject({ current: false, consumed: expect.any(Number), exported: expect.any(Number), selfConsumed: expect.any(Number) });
+  expect(model.past[0]).toMatchObject({ current: true, solar: expect.any(Number), imported: expect.any(Number), exported: expect.any(Number), selfConsumed: expect.any(Number) });
+  expect(model.past[1]).toMatchObject({ current: false, solar: expect.any(Number), imported: expect.any(Number), exported: expect.any(Number), selfConsumed: expect.any(Number) });
 });
 
-test("past cycles report consumed, exported, and self-consumed energy with safe fallbacks", () => {
+test("past cycles report solar, imported, exported, and self-consumed energy with safe fallbacks", () => {
   const closedWithEnds = {
     start: "2026-09-01",
     end: "2026-10-31",
@@ -240,16 +240,17 @@ test("past cycles report consumed, exported, and self-consumed energy with safe 
   expect(sanitised.closed[2].expEnd).toBe(3110);
 
   const model = buildSavings(input({ closed: sanitised.closed }));
-  // Current cycle (index 0): usedSoFar=602, dExp=430, solar≈640 -> selfConsumed≈210.
-  expect(model.past[0].consumed).toBeCloseTo(model.figures!.usedSoFar, 2);
+  // Current cycle (index 0): dImp=392, dExp=430, solar≈640 -> selfConsumed≈210.
+  expect(model.past[0].solar).toBeCloseTo(model.figures!.solar, 2);
+  expect(model.past[0].imported).toBe(392);
   expect(model.past[0].exported).toBe(430);
   expect(model.past[0].selfConsumed).toBeCloseTo(model.figures!.solar - 430, 2);
   // Explicit impEnd/expEnd on Sep-Oct.
-  expect(model.past[1]).toMatchObject({ consumed: 910, exported: 410, selfConsumed: 490 });
-  // Legacy Jul-Aug infers expEnd from contiguous Sep-Oct exp0 (2700 - 2350 = 350).
-  expect(model.past[2]).toMatchObject({ consumed: 850, exported: 350, selfConsumed: 450 });
-  // Un-baselined May-Jun without solar suppresses bogus cumulative export/self-consumed.
-  expect(model.past[3]).toMatchObject({ consumed: null, exported: null, selfConsumed: null });
+  expect(model.past[1]).toMatchObject({ solar: 900, imported: 420, exported: 410, selfConsumed: 490 });
+  // Legacy Jul-Aug infers impEnd/expEnd from contiguous Sep-Oct (5000 - 4600 = 400, 2700 - 2350 = 350).
+  expect(model.past[2]).toMatchObject({ solar: 800, imported: 400, exported: 350, selfConsumed: 450 });
+  // Un-baselined May-Jun without solar suppresses bogus cumulative registers.
+  expect(model.past[3]).toMatchObject({ solar: null, imported: null, exported: null, selfConsumed: null });
 
   const preview = closePreview(input({}), buildSavings(input({})), { at: "2026-12-31T23:55", imp: 5900, exp: 3700 });
   expect(preview?.closed).toMatchObject({ impEnd: 5900, expEnd: 3700 });
