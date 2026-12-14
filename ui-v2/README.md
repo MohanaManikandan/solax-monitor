@@ -31,6 +31,8 @@ Every view shares a persistent header and footer:
 
 Your real-time cockpit for live generation, daily pacing, electrical telemetry, and local weather.
 
+![Home screen in dark theme](../docs/images/ui-v2-home.png)
+
 * **Live Status Hero:** Operating state (such as `Healthy · Normal mode`), live output in Watts, `% of limit`, `Generated today` (kWh), and `On pace for` end-of-day projection with a min-max range.
 * **Interactive Power Chart:**
   * Switch between **Full day** and **So far** windows on the current day.
@@ -44,6 +46,8 @@ Your real-time cockpit for live generation, daily pacing, electrical telemetry, 
 
 Track monthly momentum, compare against last month, and drill into any day.
 
+![Month screen in dark theme](../docs/images/ui-v2-month.png)
+
 * **Month Navigation & Pacing:** Step through months, review `Generated so far` (kWh), compare daily average against the prior month, and watch the `On track for` end-of-month projection bar.
 * **7 Summary Tiles:** **Best day**, **Lowest day**, **Peak power** (with timestamp), **At the inverter's limit** (duration and top day), **Heat derating** (event count and duration), **Specific yield** (`kWh/kWp`), and **CO₂ avoided**.
 * **Daily Generation Bar Chart:** Color-coded bars (Low, High, Projected) with current and previous-month average reference lines. Click any day bar to open that day on Home.
@@ -54,6 +58,8 @@ Track monthly momentum, compare against last month, and drill into any day.
 
 Spot seasonal trends, compare months fairly, and follow long-term output.
 
+![Year screen in dark theme](../docs/images/ui-v2-year.png)
+
 * **Year Navigation & Forecast:** Switch years, view `Generated so far`, best month callout, recorded day count, and projected annual finish bar.
 * **9 Summary Tiles:** **Best day**, **Lowest day**, **Best month**, **Peak power**, **At the inverter's limit**, **Heat derating**, **Specific yield**, **CO₂ avoided**, and **Lifetime** (all-time generation and lifetime CO₂ avoided).
 * **Monthly Generation Bar Chart:** Jan-Dec totals with an `Average full month` reference line. Click any month bar to drill into Month.
@@ -63,6 +69,8 @@ Spot seasonal trends, compare months fairly, and follow long-term output.
 ### 4. Savings (`#/savings`)
 
 Turn solar kWh into bill savings, payback progress, and utility cycle records.
+
+![Savings screen in dark theme](../docs/images/ui-v2-savings.png)
 
 * **Cycle Savings & Payback Hero:** Projected net savings for the active billing cycle after networking charges, percentage of bill offset, **Bill with solar** vs. **Without solar**, effective rate per solar unit (`₹/kWh`), and a **Payback** progress bar against system cost.
 * **Slab-by-Slab Breakdown:** Shows how solar offsets your highest tariff slabs first (`SLAB · RATE`, `UNITS OFFSET BY SOLAR`, `BILL REMOVED`).
@@ -75,6 +83,8 @@ Turn solar kWh into bill savings, payback progress, and utility cycle records.
 
 Evaluate real-world performance against weather potential and time panel cleaning cleanly.
 
+![Health screen in dark theme](../docs/images/ui-v2-health.png)
+
 * **System Health Score (0-100):** Overall rating paired with a prioritized diagnostic action (`One thing to do: ...`) plus summary tiles for **Performance ratio**, **Temperature loss**, **Estimated soiling**, **30-day data coverage**, and **30-day faults**.
 * **Energy-Loss Waterfall (`Where today's energy went`):** Bridges modeled **Potential** kWh down through **Temperature**, **Soiling**, and **Inverter & wiring** losses to actual **Generated** kWh.
 * **30-Day Performance Ratio Chart & 7-Day Table:** Daily PR% against a `Normal range` band (click any point to open that day on Home) alongside a 7-day `Made` vs. `Expected` table.
@@ -83,6 +93,8 @@ Evaluate real-world performance against weather potential and time panel cleanin
 ### 6. Settings (`#/settings` & `#/settings/<section>`)
 
 Configure system parameters, tariff slabs, impact factors, location, and UI preferences with ETag-checked persistence and a sticky **Unsaved changes / Discard / Save changes** bar.
+
+![Settings screen in dark theme](../docs/images/ui-v2-settings.png)
 
 | Section | Route | What You Can Configure |
 | :--- | :--- | :--- |

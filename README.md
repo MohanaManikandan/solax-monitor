@@ -5,7 +5,7 @@ A self-hosted SolaX inverter monitor. It polls the inverter over the local netwo
 **[Live Demo](https://solax-monitor.pages.dev/)** ·
 Interactive dashboard powered by synthetic data; no inverter connection required.
 
-![Solax Dashboard](docs/images/dashboard.png)
+![SolaX Monitor Home dashboard](docs/images/ui-v2-home.png)
 
 The project is organised as a Rust workspace with a server, shared API types, and a TypeScript frontend.
 
@@ -28,6 +28,14 @@ See [`server/README.md`](server/README.md) for server configuration, the metrics
 - **Bill & Payback Tracking (`Savings`)**: Slab-based electricity tariff calculations (including TNEB bi-monthly slabs, networking charges with GST, and banked units), SQLite-backed meter reading logs and cycle closing, and payback progress.
 - **System Diagnostics (`Health`)**: 0-100 health score, energy-loss waterfall (temperature, soiling, inverter/wiring), 30-day performance ratio band, fault event tracking, and panel cleaning reminders.
 - **Settings, Themes & Exports (`Settings` & Footer)**: Server-backed site, tariff, impact, and location settings, Auto/Light/Dark themes, one-click identifier masking (inverter serial and address), and CSV exports for any day, month, or year.
+
+| Month | Year |
+| :---: | :---: |
+| ![Month view](docs/images/ui-v2-month.png) | ![Year view](docs/images/ui-v2-year.png) |
+
+| Savings | Health | Settings |
+| :---: | :---: | :---: |
+| ![Savings view](docs/images/ui-v2-savings.png) | ![Health view](docs/images/ui-v2-health.png) | ![Settings view](docs/images/ui-v2-settings.png) |
 
 ## Architecture
 
