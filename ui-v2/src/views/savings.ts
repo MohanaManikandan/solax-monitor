@@ -396,7 +396,7 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
     b("co2").innerHTML = impact ? part(impact.tonnes.toFixed(2), "t CO₂") : "–";
     b("trees").innerHTML = impact ? part(units(impact.treeYears), "tree-years") : "–";
     b("km").innerHTML = impact ? part(units(impact.km), "km") : "–";
-    b("factors").innerHTML = `<span class="lg">${tariffNow().gridKgPerKwh} kg CO₂/kWh · ${tariffNow().treeKgPerYear} kg/tree-year · ${tariffNow().carKgPerKm} kg/km · editable in Settings</span><span class="sm">Uses ${tariffNow().gridKgPerKwh} kg CO₂ per kWh for the grid, ${tariffNow().treeKgPerYear} kg a tree a year and ${tariffNow().carKgPerKm} kg a km. All three factors are editable in Settings.</span>`;
+    b("factors").innerHTML = `<span class="lg">${tariffNow().gridKgPerKwh} kg CO₂/kWh · ${tariffNow().treeKgPerYear} kg/tree-year · ${tariffNow().carKgPerKm} kg/km</span><span class="sm">Uses ${tariffNow().gridKgPerKwh} kg CO₂ per kWh for the grid, ${tariffNow().treeKgPerYear} kg a tree a year and ${tariffNow().carKgPerKm} kg a km.</span>`;
 
     // Meter readings.
     b("readings").innerHTML = m.rows.length
