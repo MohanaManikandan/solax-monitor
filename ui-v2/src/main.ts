@@ -1,7 +1,8 @@
 import "./styles.css";
 import { BrowserTransport } from "./api/browser";
 import { DemoTransport } from "./api/demo";
-import type { Registry } from "./api/bindings";
+import { ApiVersion, Registry, SettingsState } from "./api/bindings";
+import type { Transport } from "./api/transport";
 import { esc } from "./format";
 import { html } from "./lib/dom";
 import { Store } from "./store";
@@ -34,12 +35,21 @@ function banner(message: string): HTMLElement {
 async function start(): Promise<void> {
   const app = document.getElementById("app") as HTMLElement;
   const demo = import.meta.env.VITE_DEMO_MODE === "true";
-  const transport = demo ? new DemoTransport() : new BrowserTransport();
+  const transport: Transport = demo ? new DemoTransport() : new BrowserTransport();
   if (demo) document.documentElement.dataset.demo = "true";
 
   let registry: Registry;
+  let version: ApiVersion | null = null;
+  let initialSettings: SettingsState | null = null;
   try {
-    registry = await transport.registry();
+    const [reg, ver, serverSettings] = await Promise.all([
+      transport.registry(),
+      !demo && transport.version ? transport.version().catch(() => null) : Promise.resolve(null),
+      !demo && transport.settings ? transport.settings().catch(() => null) : Promise.resolve(null),
+    ]);
+    registry = reg;
+    version = ver;
+    initialSettings = serverSettings;
   } catch (error) {
     app.replaceChildren(html(`<main class="page"></main>`));
     app.firstElementChild?.append(banner(`Couldn't reach the inverter service. ${error instanceof Error ? error.message : String(error)}`));
@@ -49,12 +59,13 @@ async function start(): Promise<void> {
   // The day is fetched at about the chart's resolution, no finer.
   const points = Math.round(Math.min(2400, Math.max(600, window.innerWidth * 0.8)));
   const store = new Store(transport, registry, points);
-  const settings = new SettingsStore(store, !demo);
+  const settings = new SettingsStore(store, !demo, transport, initialSettings, version?.read_only ?? false);
   const header = mountHeader(store, settings);
   const hero = mountHero(store);
   const savingsData = new SavingsData(transport);
-  const ledger = Ledger.load(!demo);
-  const lifetimeSavings = new LifetimeSavings(store, savingsData, settings, ledger, demo);
+  const ledger = await Ledger.connect(!demo, transport, initialSettings, settings);
+  const useSummary = !demo && Boolean(version?.features.includes("savings-summary"));
+  const lifetimeSavings = new LifetimeSavings(store, savingsData, settings, ledger, demo, useSummary);
   const lifetime = mountLifetime(store, settings, lifetimeSavings);
   const chart = mountChartCard(store);
   const panels = mountPanels(store);

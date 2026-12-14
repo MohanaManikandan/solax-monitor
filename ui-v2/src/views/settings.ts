@@ -151,9 +151,15 @@ const clone = (form: Form): Form => JSON.parse(JSON.stringify(form)) as Form;
 
 export function mountSettings(store: Store, settings: SettingsStore): SettingsView {
   const cfg = store.cfg;
+  const subHint = settings.readOnly
+    ? "Read-only server"
+    : settings.hasServerSync
+      ? "Stored on server"
+      : "Stored on this device";
+
   const el = html(`
     <div class="st" hidden data-view="section" data-dirty="false">
-      <div class="st-titles"><h2 class="st-title">Settings</h2><span class="st-sub" data-b="sub" aria-live="polite">Stored on this device</span></div>
+      <div class="st-titles"><h2 class="st-title">Settings</h2><span class="st-sub" data-b="sub" aria-live="polite">${subHint}</span></div>
       <div class="st-top">
         <a class="st-back" data-b="back" href="#/settings">${icon("prev", 20)}<span data-b="backText">Settings</span></a>
         <h2 data-b="mtitle">Settings</h2>
@@ -164,7 +170,7 @@ export function mountSettings(store: Store, settings: SettingsStore): SettingsVi
         </nav>
         <div class="st-main">
           <div class="st-index">
-            <p class="st-intro">Tap a section to change it. Stored on this device.</p>
+            <p class="st-intro">Tap a section to change it. ${subHint}.</p>
             <div class="st-group">${SECTIONS.map((section) => `<a class="st-row" href="#/settings/${section.id}"><span class="st-ico">${icon(section.icon, 18)}</span><span class="st-rc"><b>${esc(section.label)}</b><span data-sum="${section.id}"></span></span><span class="st-chev">${icon("next", 18)}</span></a>`).join("")}</div>
             <div class="st-group">
               <div class="st-row off" aria-disabled="true"><span class="st-ico">${icon("download", 18)}</span><span class="st-rc"><b>Export data</b><span>CSV · choose range and columns</span></span><span class="st-chev">${icon("next", 18)}</span></div>
@@ -274,7 +280,9 @@ export function mountSettings(store: Store, settings: SettingsStore): SettingsVi
     const serial = store.registry.site.inverter_serial || "unknown";
     b("save").dataset.state = dirty() ? "dirty" : "clean";
     el.dataset.dirty = String(dirty());
-    for (const button of [b<HTMLButtonElement>("discard"), b<HTMLButtonElement>("commit")]) button.disabled = !dirty();
+    for (const button of [b<HTMLButtonElement>("discard"), b<HTMLButtonElement>("commit")]) {
+      button.disabled = !dirty() || (button.dataset.b === "commit" && settings.readOnly);
+    }
     el.querySelector<HTMLElement>('[data-ro="address"]')!.textContent = privacy.hidden ? "•".repeat(Math.max(10, serial.length)) : serial;
   };
 
@@ -288,7 +296,8 @@ export function mountSettings(store: Store, settings: SettingsStore): SettingsVi
       for (const button of group.querySelectorAll<HTMLButtonElement>("button")) button.setAttribute("aria-pressed", String(button.dataset.val === String(form[key])));
     }
     for (const sw of el.querySelectorAll<HTMLButtonElement>("[data-sw]")) sw.setAttribute("aria-checked", String(Boolean(form[sw.dataset.sw as keyof Form])));
-    el.querySelector<HTMLElement>('[data-ro="provider"]')!.textContent = "TNEB · Tamil Nadu";
+    const providerName = (store.registry as { site: { provider_name?: string | null } }).site.provider_name;
+    el.querySelector<HTMLElement>('[data-ro="provider"]')!.textContent = providerName || "TNEB · Tamil Nadu";
     el.querySelector<HTMLElement>('[data-ro="tz"]')!.textContent = timezoneLabel(cfg.timezone);
     el.querySelector<HTMLElement>('[data-ro="poll"]')!.textContent = String(cfg.intervalSeconds);
     el.querySelector<HTMLElement>('[data-rou="poll"]')!.textContent = "seconds";
@@ -416,7 +425,7 @@ export function mountSettings(store: Store, settings: SettingsStore): SettingsVi
     fill();
   });
 
-  b("commit").addEventListener("click", () => {
+  b("commit").addEventListener("click", async () => {
     errors = validate(form, store.today);
     const first = Object.keys(errors)[0];
     if (first) {
@@ -429,14 +438,22 @@ export function mountSettings(store: Store, settings: SettingsStore): SettingsVi
       return;
     }
     const next = applyForm(form, baseline, { app: settings.app, savings: settings.savings, hide: privacy.hidden }, settings.base);
-    settings.commit({ app: next.app, savings: next.savings });
+    const commitBtn = b<HTMLButtonElement>("commit");
+    const sub = b("sub");
+    commitBtn.disabled = true;
+    sub.textContent = "Saving…";
+    const saveError = await settings.commit({ app: next.app, savings: next.savings });
+    if (saveError) {
+      sub.textContent = saveError;
+      paintDerived();
+      return;
+    }
     if (next.hide !== privacy.hidden) privacy.set(next.hide);
     reset();
     fill();
-    const sub = b("sub");
     sub.textContent = "Saved";
     window.clearTimeout(savedTimer);
-    savedTimer = window.setTimeout(() => (sub.textContent = "Stored on this device"), 2500);
+    savedTimer = window.setTimeout(() => (sub.textContent = subHint), 2500);
   });
 
   // The header's privacy button changes it too: follow it without calling that an edit.

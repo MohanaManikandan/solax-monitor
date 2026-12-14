@@ -8,7 +8,7 @@ Redesigned web interface for SolaX Monitor, built from scratch in zero-framework
 - **Zero-dependency SVG visualizations**: Replaces v1's chart setup with hand-built responsive SVG charts across power, weather, monthly/annual bars, tariff slab ladders, and health performance/waterfall views.
 - **Fluid 4K-to-phone layout**: Uses `rem`-scaled sizing (scaling smoothly above 1920 px up to 4K displays), multi-column desktop/tablet grids, and a phone layout with a bottom tab bar, compact live-readings switcher, and single-line daily range strips.
 - **Theming, privacy & live motion**: Adds Auto / Light / Dark themes (`data-theme`), 12/24-hour clock switching, identifier masking, and live DOM morphing (`src/lib/morph.ts`) that respects `prefers-reduced-motion`.
-- **Browser-side settings & savings ledger**: Stores system/display settings and electricity tariff/meter-reading history in browser `localStorage` (or in memory when running in demo mode), while reading telemetry and weather from the server API.
+- **Server-persisted settings & savings ledger**: Stores system/tariff/impact/location settings, meter readings, cycle history, and cleaning logs in SQLite via `/api/v2` (including ETag concurrency checks and automatic one-time migration from legacy browser `localStorage`), while keeping browser-local display preferences (`theme`, `12/24h`) in `localStorage` and demo mode changes in memory.
 
 ## Screens
 
@@ -24,7 +24,7 @@ Redesigned web interface for SolaX Monitor, built from scratch in zero-framework
 - `src/views/`: Screen renderers and UI cards (`hero`, `chart-card`, `conditions`, `lifetime`, `month`, `year`, `health`, `savings`, `settings`, `header`, `footer`, `panels`).
 - `src/charts/`: Custom SVG chart builders (`power`, `month`, `year`, `health`, `savings`, `companion`, `axis`, `scale`).
 - `src/month/`, `src/year/`, `src/health/`, `src/savings/`, `src/settings/`: Pure domain models, calculators, calendar helpers, and state stores for each feature area.
-- `src/api/`: Transport interface (`transport.ts`), same-origin server client (`browser.ts`, targeting `/api/v1`), synthetic 1-year offline client (`demo.ts`), and re-exported Rust types (`bindings.ts`, importing from `../../../crates/solax-api/bindings/*`).
+- `src/api/`: Transport interface (`transport.ts`), same-origin server client (`browser.ts`, targeting `/api/v2`), synthetic 1-year offline client (`demo.ts`), and re-exported v1/v2 Rust types (`bindings.ts`, importing from `../../../crates/solax-api/bindings/*`).
 - `src/lib/`: Lightweight DOM, SVG icon, route hashing, theme, and transition helpers.
 
 ## Development

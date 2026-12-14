@@ -14,8 +14,9 @@ export interface HealthRows {
 const POOL = 6;
 
 /**
- * The thirty days behind the Health screen: daily summaries and each day's weather. A finished
- * day's weather never changes, so it is kept; today's and the forecast are asked for again.
+ * The thirty days behind the Health screen: daily summaries and each day's weather.
+ * Uses bulk `/api/v2/weather/days` + `/api/v2/forecast` when available, falling back
+ * to per-day `/weather` calls in demo or legacy mode.
  */
 export class HealthData {
   private readonly kept = new Map<string, Weather | null>();
@@ -25,9 +26,39 @@ export class HealthData {
   async load(today: string): Promise<HealthRows> {
     const dates = windowDates(today);
     const rowsPromise = this.transport.days(dates[0], today);
-    const ahead = Array.from({ length: 7 }, (_, index) => addDays(today, index + 1));
     const weather = new Map<string, Weather | null>();
     const forecast = new Map<string, Weather>();
+
+    if (this.transport.weatherDays && this.transport.forecast) {
+      const [rows, rangeResp, forecastResp] = await Promise.all([
+        rowsPromise,
+        this.transport.weatherDays(dates[0], today).catch(() => null),
+        this.transport.forecast(7).catch(() => null),
+      ]);
+      if (rangeResp) {
+        for (const day of rangeResp.days) {
+          const entry: Weather | null =
+            !day.missing && day.hours.length > 0
+              ? { date: day.date, sunrise_at: null, sunset_at: null, hours: day.hours }
+              : null;
+          weather.set(day.date, entry);
+          if (day.date < today && entry) this.kept.set(day.date, entry);
+        }
+      }
+      for (const date of dates) {
+        if (!weather.has(date)) weather.set(date, this.kept.get(date) ?? null);
+      }
+      if (forecastResp) {
+        for (const day of forecastResp.days) {
+          if (!day.missing && day.hours.length > 0) {
+            forecast.set(day.date, { date: day.date, sunrise_at: null, sunset_at: null, hours: day.hours });
+          }
+        }
+      }
+      return { rows, weather, forecast };
+    }
+
+    const ahead = Array.from({ length: 7 }, (_, index) => addDays(today, index + 1));
     const jobs: Array<() => Promise<void>> = [];
     for (const date of dates) {
       if (date < today && this.kept.has(date)) {

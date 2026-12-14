@@ -62,8 +62,9 @@ export class LifetimeSavings {
     private readonly shared: SettingsStore,
     private readonly ledger: Ledger,
     private readonly demo: boolean,
+    private readonly useSummaryEndpoint = false,
   ) {
-    ledger.subscribe(() => this.recompute());
+    ledger.subscribe(() => (this.useSummaryEndpoint ? void this.refresh() : this.recompute()));
     shared.subscribe(() => void this.refresh());
   }
 
@@ -71,10 +72,25 @@ export class LifetimeSavings {
     this.listeners.add(listener);
   }
 
-  /** Loads the days once per window (the Savings screen shares the cache) and recomputes. */
+  /** Uses server `/api/v2/savings/summary` when supported, or computes locally from daily rows. */
   async refresh(): Promise<void> {
     const store = this.store;
     if (!store.now?.reading) return;
+    if (this.useSummaryEndpoint && store.transport.savingsSummary) {
+      const mine = ++this.sequence;
+      try {
+        const summary = await store.transport.savingsSummary();
+        if (mine !== this.sequence) return;
+        const next = summary.lifetime_saved_inr ?? null;
+        if (next !== this.value) {
+          this.value = next;
+          for (const listener of this.listeners) listener();
+        }
+        return;
+      } catch (failure) {
+        console.error("loading savings summary failed", failure);
+      }
+    }
     const from = savingsFrom(store.today, this.ledger, this.shared.savings);
     const key = `${from}|${store.today}`;
     if (key !== this.loadedKey) {
@@ -86,7 +102,7 @@ export class LifetimeSavings {
         this.loadedKey = key;
         if (this.demo && this.ledger.data.readings.length === 0) {
           const sample = demoLedger(rows, this.shared.savings, store.today);
-          this.shared.patchSavings({ banked0: sample.banked0 }, false);
+          void this.shared.patchSavings({ banked0: sample.banked0 }, false);
           this.ledger.data = sample.data;
         }
       } catch (failure) {

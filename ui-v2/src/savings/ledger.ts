@@ -1,12 +1,17 @@
 /**
- * Meter readings and closed cycles, written by hand. The registers of the TNEB
+ * Meter readings and closed cycles, persisted in the server database via `/api/v2/ledger`
+ * when connected, or held locally for offline/demo sessions. The registers of the TNEB
  * meter only ever go up, so a reading may not be lower than the one before it.
  */
+import type { SettingsState, V2LedgerData } from "../api/bindings";
+import { ApiSettingsError, type Transport } from "../api/transport";
+import type { SettingsStore } from "../settings/store";
 import { recall, remember } from "../lib/dom";
 import type { Stamp } from "./calendar";
 import { STAMP_PATTERN } from "./calendar";
 
 export const LEDGER_KEY = "solax.v2.savings.ledger";
+const MIGRATED_KEY = "solax.v2.migrated_v2";
 
 export interface Reading {
   at: Stamp;
@@ -103,24 +108,78 @@ export function insertReading(readings: Reading[], reading: Reading): Checked {
   return { ok: true, readings: list };
 }
 
-/** The readings and closed cycles, kept in this browser. A ledger made `persist: false` never writes. */
+function toV2Ledger(data: LedgerData): V2LedgerData {
+  return {
+    readings: data.readings,
+    closed: data.closed,
+    draft: data.draft,
+  };
+}
+
+function loadLocalLedger(): LedgerData {
+  const text = recall(LEDGER_KEY);
+  if (!text) return emptyLedger();
+  try {
+    return sanitiseLedger(JSON.parse(text));
+  } catch {
+    return emptyLedger();
+  }
+}
+
+/** The readings and closed cycles, backed by SQLite via `/api/v2/ledger` when connected. */
 export class Ledger {
   data: LedgerData;
   private readonly listeners = new Set<() => void>();
 
-  constructor(initial: LedgerData, private readonly persist: boolean) {
+  constructor(
+    initial: LedgerData,
+    private readonly persist: boolean,
+    private readonly transport?: Transport,
+    private readonly settingsStore?: SettingsStore,
+  ) {
     this.data = initial;
   }
 
   static load(persist: boolean, seed?: () => LedgerData): Ledger {
     if (!persist) return new Ledger(seed ? seed() : emptyLedger(), false);
-    const text = recall(LEDGER_KEY);
-    if (!text) return new Ledger(emptyLedger(), true);
-    try {
-      return new Ledger(sanitiseLedger(JSON.parse(text)), true);
-    } catch {
-      return new Ledger(emptyLedger(), true);
+    return new Ledger(loadLocalLedger(), true);
+  }
+
+  static async connect(
+    persist: boolean,
+    transport: Transport,
+    initialServer: SettingsState | null,
+    settingsStore: SettingsStore,
+  ): Promise<Ledger> {
+    if (!persist) return new Ledger(emptyLedger(), false, transport, settingsStore);
+
+    let serverData = initialServer ? sanitiseLedger(initialServer.ledger) : loadLocalLedger();
+
+    // One-time import from pre-v2 browser localStorage if server SQLite is still empty.
+    if (
+      initialServer &&
+      serverData.readings.length === 0 &&
+      serverData.closed.length === 0 &&
+      !settingsStore.readOnly &&
+      !recall(MIGRATED_KEY) &&
+      transport.replaceLedger
+    ) {
+      const local = loadLocalLedger();
+      if (local.readings.length > 0 || local.closed.length > 0) {
+        try {
+          const updated = await transport.replaceLedger(toV2Ledger(local), initialServer.etag);
+          settingsStore.syncFromServerState(updated);
+          serverData = sanitiseLedger(updated.ledger);
+          remember(MIGRATED_KEY, "1");
+        } catch (err) {
+          console.error("migrating browser meter readings to server failed", err);
+        }
+      }
     }
+
+    const ledger = new Ledger(serverData, true, transport, settingsStore);
+    remember(LEDGER_KEY, JSON.stringify(serverData));
+    return ledger;
   }
 
   subscribe(listener: () => void): void {
@@ -132,31 +191,113 @@ export class Ledger {
     for (const listener of this.listeners) listener();
   }
 
-  add(reading: Reading): string | null {
+  async add(reading: Reading): Promise<string | null> {
     const checked = insertReading(this.data.readings, reading);
     if (!checked.ok) return checked.error;
+    if (this.persist && this.transport?.addReading) {
+      if (this.settingsStore?.readOnly) return "Server is in read-only mode.";
+      try {
+        const updated = await this.transport.addReading(reading);
+        this.data = sanitiseLedger(updated);
+        this.save();
+        await this.settingsStore?.refresh();
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      }
+    }
     this.data = { ...this.data, readings: checked.readings };
     this.save();
     return null;
   }
 
-  remove(at: Stamp): void {
+  async remove(at: Stamp): Promise<string | null> {
+    if (this.persist && this.transport?.deleteReading) {
+      if (this.settingsStore?.readOnly) return "Server is in read-only mode.";
+      try {
+        const updated = await this.transport.deleteReading(at);
+        this.data = sanitiseLedger(updated);
+        this.save();
+        await this.settingsStore?.refresh();
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      }
+    }
     this.data = { ...this.data, readings: this.data.readings.filter((item) => item.at !== at) };
     this.save();
+    return null;
   }
 
-  setDraft(draft: Draft | null): void {
-    this.data = { ...this.data, draft };
+  async setDraft(draft: Draft | null): Promise<string | null> {
+    const nextData: LedgerData = { ...this.data, draft };
+    if (this.persist && this.transport?.replaceLedger && this.settingsStore) {
+      if (this.settingsStore.readOnly) return "Server is in read-only mode.";
+      try {
+        const updated = await this.transport.replaceLedger(toV2Ledger(nextData), this.settingsStore.etag);
+        this.data = sanitiseLedger(updated.ledger);
+        this.save();
+        this.settingsStore.syncFromServerState(updated);
+        return null;
+      } catch (err) {
+        if (err instanceof ApiSettingsError && err.status === 412 && err.latestState) {
+          this.data = sanitiseLedger(err.latestState.ledger);
+          this.save();
+          this.settingsStore.syncFromServerState(err.latestState);
+        }
+        return err instanceof Error ? err.message : String(err);
+      }
+    }
+    this.data = nextData;
     this.save();
+    return null;
   }
 
-  /** Records a finished cycle, with the reading it ended on and the one the next begins from. */
-  commitClose(closed: ClosedCycle, final: Reading, next: Reading | null): string | null {
+  /** Records a finished cycle atomically on the server (or locally in demo mode). */
+  async commitClose(
+    closed: ClosedCycle,
+    final: Reading,
+    next: Reading | null,
+    nextCycleStart?: string,
+    nextBanked0?: number,
+  ): Promise<string | null> {
     const checked = insertReading(this.data.readings, final);
     if (!checked.ok) return checked.error;
     const withNext = next ? insertReading(checked.readings, next) : checked;
     if (!withNext.ok) return withNext.error;
-    this.data = { readings: withNext.readings, closed: [...this.data.closed.filter((item) => item.start !== closed.start), closed].sort((a, b) => (a.start < b.start ? -1 : 1)), draft: null };
+
+    if (this.persist && this.transport?.closeCycle && this.settingsStore) {
+      if (this.settingsStore.readOnly) return "Server is in read-only mode.";
+      try {
+        const updated = await this.transport.closeCycle(
+          {
+            closed,
+            final,
+            next,
+            nextCycleStart: nextCycleStart ?? null,
+            nextBanked0: nextBanked0 ?? null,
+          },
+          this.settingsStore.etag,
+        );
+        this.data = sanitiseLedger(updated.ledger);
+        this.save();
+        this.settingsStore.syncFromServerState(updated);
+        return null;
+      } catch (err) {
+        if (err instanceof ApiSettingsError && err.status === 412 && err.latestState) {
+          this.data = sanitiseLedger(err.latestState.ledger);
+          this.save();
+          this.settingsStore.syncFromServerState(err.latestState);
+        }
+        return err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    this.data = {
+      readings: withNext.readings,
+      closed: [...this.data.closed.filter((item) => item.start !== closed.start), closed].sort((a, b) => (a.start < b.start ? -1 : 1)),
+      draft: null,
+    };
     this.save();
     return null;
   }
