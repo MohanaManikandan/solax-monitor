@@ -19,7 +19,7 @@ const saved = () => ({ app: { ...DEFAULT_APP }, savings, hide: true });
 
 test("the form shows what is stored, as the design writes it", () => {
   const form = start();
-  expect(form).toMatchObject({ ratingW: "3,000", arrayKw: "3.30", systemCost: "1,85,000", cuf: "21", networkRate: "1.59", gridKg: "0.71", cycleMonths: 2, tariff: "slabs", hour24: true, theme: "auto", coords: "" });
+  expect(form).toMatchObject({ ratingW: "3,000", arrayKw: "3.30", capacityKw: "3.30", systemCost: "1,85,000", cuf: "21", networkRate: "1.60", gst: "0", gridKg: "0.71", cycleMonths: 2, tariff: "slabs", hour24: true, theme: "auto", coords: "" });
   expect(form.slabs).toHaveLength(8);
   expect(form.slabs[0]).toEqual({ upTo: "100", rate: "0.00" });
   expect(form.slabs[7].upTo).toBe("");
@@ -74,11 +74,11 @@ test("saving writes only what was touched", () => {
   expect(out.savings.gst).toBe(savings.gst);
 });
 
-test("a changed array size reaches the app and the networking charge together", () => {
+test("array size and commissioned tariff capacity configure independently", () => {
   const baseline = start();
-  const out = applyForm({ ...baseline, arrayKw: "4.20", ratingW: "3,000", limitSource: "rating" }, baseline, saved(), base);
+  const out = applyForm({ ...baseline, arrayKw: "4.20", capacityKw: "3.00", ratingW: "3,000", limitSource: "rating" }, baseline, saved(), base);
   expect(out.app.arrayKw).toBe(4.2);
-  expect(out.savings.capacityKw).toBe(4.2);
+  expect(out.savings.capacityKw).toBe(3);
   expect(out.app.ratingW).toBeNull();
   expect(out.app.limitSource).toBe("rating");
   const rated = applyForm({ ...baseline, ratingW: "3,600" }, baseline, saved(), base);
