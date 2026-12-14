@@ -79,7 +79,7 @@ export function mountHeader(
           <span class="sunmark rise" title="Sunrise">${icon("sunrise", 18)}<time data-b="rise"></time></span>
           <span class="sunmark set" title="Sunset">${icon("sunset", 18)}<time data-b="set"></time></span>
         </div>
-        <div class="pill" data-b="link" data-kind="idle" role="status"><span class="dot"></span><span class="sleepico" aria-hidden="true">${icon("moon", 15, 1.9)}</span><span data-b="linkText">Connecting</span></div>
+        <div class="pill" data-b="link" data-kind="idle" role="status"><span class="dot"></span><span class="sleepico" aria-hidden="true">${icon("moon", 18)}</span><span data-b="linkText">Connecting</span></div>
         <button type="button" class="iconbtn snap-hdr-btn" data-b="snapshot" aria-label="Share a snapshot" title="Share a snapshot">${icon("camera", 18)}</button>
         <button type="button" class="iconbtn" data-b="privacy"></button>
         <a class="iconbtn" data-tab="settings" href="#/settings" aria-label="Settings" title="Settings">${icon("sliders", 18)}</a>
