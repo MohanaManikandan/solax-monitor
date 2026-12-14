@@ -32,9 +32,9 @@ pub fn bill_for(units: f64, settings: &SavingsSettings) -> f64 {
     }
 }
 
-/// Fixed networking charge + GST over `days` billing days.
+/// Networking charge (+ optional GST) on rounded CUF units over `days` billing days.
 pub fn networking_total(settings: &SavingsSettings, days: i64) -> f64 {
-    let units = settings.capacity_kw * 24.0 * settings.cuf * (days as f64);
+    let units = (settings.capacity_kw * 24.0 * settings.cuf * (days as f64)).round();
     let charge = units * settings.network_rate * settings.domestic_share;
     let gst = charge * settings.gst;
     charge + gst
@@ -239,7 +239,17 @@ mod tests {
         assert!((slab_bill(1011.0, &s.slabs) - 6722.05).abs() < 0.05);
         assert_eq!(slab_bill(100.0, &s.slabs), 0.0);
         let net = networking_total(&s, 61);
-        assert!((net - 380.7).abs() < 0.5);
+        assert!((net - 380.8).abs() < 0.5);
+        let tneb_bill = SavingsSettings {
+            capacity_kw: 3.0,
+            cuf: 0.21,
+            network_rate: 1.6,
+            gst: 0.0,
+            ..s.clone()
+        };
+        assert!((networking_total(&tneb_bill, 61) - 295.04).abs() < 1e-6);
+        assert!((networking_total(&tneb_bill, 59) - 285.44).abs() < 1e-6);
+        assert!((networking_total(&tneb_bill, 29) - 140.16).abs() < 1e-6);
     }
 
     #[test]
