@@ -11,14 +11,23 @@ The project is organised as a Rust workspace with a server, shared API types, an
 
 | Path | What it is |
 |---|---|
-| `server/` | The poller, SQLite store, `/api/v1`, and the built screens it serves |
-| `crates/solax-api/` | The types sent over the wire, with the TypeScript generated from them in `bindings/` |
-| `ui/` | The screens: Home, Month, and Year; built with TypeScript, Vite, and uPlot |
+| `ui-v2/` | The primary frontend: Home, Month, Year, Health, Savings, and Settings screens built with TypeScript, Vite, and inline SVG charts ([`ui-v2/README.md`](ui-v2/README.md)) |
+| `server/` | The poller, SQLite store, `/api/v1` and `/api/v2`, and the built `ui-v2/dist` screens it serves |
+| `crates/solax-api/` | The v1 and v2 types sent over the wire, with the TypeScript generated from them in `bindings/` and `bindings/v2/` |
+| `ui/` | Legacy v1 frontend (TypeScript, Vite, and uPlot), retained for reference and [`ui/e2e/README.md`](ui/e2e/README.md) |
 
-See [`server/README.md`](server/README.md) for server configuration, the metrics registry, polling behaviour, storage, and API details.
+See [`server/README.md`](server/README.md) for server configuration, the metrics registry, polling behaviour, storage, and API details, and [`ui-v2/README.md`](ui-v2/README.md) for a walkthrough of the redesigned interface.
 
 > [!IMPORTANT]
 > This is tested with the **SolaX X1 Mini G4 inverter configured for a maximum output of 3.3KW**. Compatibility with other SolaX inverter models has not been verified.
+
+### Dashboard highlights
+
+- **Live Telemetry & Conditions (`Home`)**: Real-time AC/DC output, daily power curve with inverter limit and 7-day median overlays, synchronized temperature/voltage/current charts, local irradiance and weather conditions via Open-Meteo, and estimated lifetime savings.
+- **Monthly & Annual Analytics (`Month`, `Year`)**: Interactive generation bar charts, end-of-period projections, specific yield, limit/derating trackers, daily range dot-plots, and click-through navigation to any day or month.
+- **Bill & Payback Tracking (`Savings`)**: Slab-based electricity tariff calculations (including TNEB bi-monthly slabs, networking charges with GST, and banked units), SQLite-backed meter reading logs and cycle closing, and payback progress.
+- **System Diagnostics (`Health`)**: 0-100 health score, energy-loss waterfall (temperature, soiling, inverter/wiring), 30-day performance ratio band, fault event tracking, and panel cleaning reminders.
+- **Settings, Themes & Exports (`Settings` & Footer)**: Server-backed site, tariff, impact, and location settings, Auto/Light/Dark themes, one-click identifier masking (inverter serial and address), and CSV exports for any day, month, or year.
 
 ## Architecture
 
@@ -27,8 +36,8 @@ The monitor separates telemetry collection, persistence, and delivery to browser
 ![SolaX Monitor architecture](docs/images/architecture.png)
 
 - **Polling:** A single poller collects telemetry from the inverter over the local network at five-second intervals.
-- **Persistence:** SQLite stores raw readings and daily summaries for historical analysis.
-- **HTTP API:** Serves current readings, historical data, and summaries to the dashboard.
+- **Persistence:** SQLite stores raw readings, daily summaries, weather/solar schedules, settings, and the savings meter ledger.
+- **HTTP API (`/api/v1` & `/api/v2`):** Serves current readings, historical summaries, weather ranges, settings persistence, health diagnostics, and day/range CSV exports to the dashboard.
 - **Server-Sent Events (SSE):** Streams live updates to connected browser clients without requiring a bidirectional WebSocket connection.
 
 The poller is independent of the number of connected clients, and both live monitoring and historical analysis use the same persisted telemetry.
@@ -67,7 +76,7 @@ The live monitor runs from the image built by `Dockerfile`, which compiles the f
 docker compose up -d --build
 ```
 
-Create `server/config.toml` from `server/config.toml.example` and configure it for your inverter. The server also reads `server/metrics.toml` and stores its database in `solax-data/`, which must be writable by the user running the container.
+Create `config.toml` at the repository root from `server/config.toml.example` (`chmod 600 config.toml`) and configure it for your inverter. The server also reads `server/metrics.toml` and stores its database in `solax-data/`, which must be writable by the user running the container.
 
 ## Public demo (Cloudflare Pages)
 
@@ -123,6 +132,7 @@ npm test
 
 ```sh
 cargo test -p solax-api -- --ignored write_bindings
+cargo test -p solax-api -- --ignored write_v2_bindings
 ```
 
 Commit the regenerated bindings along with the Rust type changes.

@@ -1,4 +1,4 @@
-# SolaX Monitor — UI v2
+# SolaX Monitor (UI v2)
 
 Redesigned web interface for SolaX Monitor, built from scratch in zero-framework TypeScript with custom inline SVG charts and a fluid responsive layout.
 
