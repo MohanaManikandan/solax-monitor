@@ -21,7 +21,7 @@ export function billFor(units: number, settings: SavingsSettings): number {
 }
 
 export interface Networking {
-  /** Units the plant is taken to have generated: kW × 24 h × CUF × days. */
+  /** Units the plant is taken to have generated: round(kW × 24 h × CUF × days). */
   units: number;
   rate: number;
   share: number;
@@ -32,11 +32,12 @@ export interface Networking {
   formula: string;
 }
 
-/** TNEB charges a networking fee on what the plant is rated to make, whatever it really made. */
+/** TNEB charges a networking fee on rounded CUF units for the commissioned plant size. */
 export function networking(settings: SavingsSettings, days: number): Networking {
-  const units = settings.capacityKw * 24 * settings.cuf * days;
+  const units = Math.round(settings.capacityKw * 24 * settings.cuf * days);
   const charge = units * settings.networkRate * settings.domesticShare;
   const gst = charge * settings.gst;
+  const kwText = Number(settings.capacityKw.toFixed(2));
   return {
     units,
     rate: settings.networkRate,
@@ -45,7 +46,7 @@ export function networking(settings: SavingsSettings, days: number): Networking 
     gstRate: settings.gst,
     gst,
     total: charge + gst,
-    formula: `${settings.capacityKw.toFixed(2)} kW × 24 h × ${Math.round(settings.cuf * 100)}% CUF × ${days} days`,
+    formula: `${kwText} kW × 24 h × ${Math.round(settings.cuf * 100)}% CUF × ${days} days = ${units.toLocaleString("en-IN")}`,
   };
 }
 

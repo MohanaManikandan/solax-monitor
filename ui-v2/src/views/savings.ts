@@ -56,15 +56,18 @@ const row = (label: string, value: string, strong = false) =>
 
 /** The networking-charge rows, shared by the card and the box inside Close cycle. */
 export function networkRows(network: Networking): string {
-  return [
+  const rows = [
     row("Units generated, as per CUF", `${units(network.units)} units`),
     `<span class="sv-formula">${esc(network.formula)}</span>`,
     row("Network charge rate", `${inr2(network.rate)} per unit`),
     row("Domestic share, up to 10 kW", `${Math.round(network.share * 100)}%`),
     row("Networking charge", inr2(network.charge)),
-    row(`GST ${Math.round(network.gstRate * 100)}% (CGST ${network.gstRate * 50}% + SGST ${network.gstRate * 50}%)`, inr2(network.gst)),
-    row("Total networking charges", inr2(network.total), true),
-  ].join("");
+  ];
+  if (network.gst > 0) {
+    rows.push(row(`GST ${Math.round(network.gstRate * 100)}% (CGST ${network.gstRate * 50}% + SGST ${network.gstRate * 50}%)`, inr2(network.gst)));
+  }
+  rows.push(row("Total networking charges", inr2(network.total), true));
+  return rows.join("");
 }
 
 export function mountSavings(store: Store, data: SavingsData, shared: SettingsStore, sharedLedger?: Ledger): SavingsView {
