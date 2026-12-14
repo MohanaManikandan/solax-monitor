@@ -335,7 +335,7 @@ export function renderRange(input: RangeInput): string {
   const x = (value: number) => left + ((value - xmin) / (xmax - xmin)) * plotWidth;
   const font = 11 * k;
   const first = 46 * k;
-  const gap = (narrow ? 100 : 76) * k;
+  const gap = (narrow ? 104 : 104) * k;
   const lastRow = first + gap * (rows.length - 1);
   const axisY = lastRow + (rows.length > 1 ? 38 : 66) * k;
   const height = axisY + 42 * k;

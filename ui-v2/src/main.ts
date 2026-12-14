@@ -1,6 +1,7 @@
 import "./styles.css";
 import { BrowserTransport } from "./api/browser";
 import { DemoTransport } from "./api/demo";
+import { withDemoSleep } from "./demo-sleep";
 import { ApiVersion, Registry, SettingsState } from "./api/bindings";
 import type { Transport } from "./api/transport";
 import { esc } from "./format";
@@ -37,7 +38,7 @@ function banner(message: string): HTMLElement {
 async function start(): Promise<void> {
   const app = document.getElementById("app") as HTMLElement;
   const demo = import.meta.env.VITE_DEMO_MODE === "true";
-  const transport: Transport = demo ? new DemoTransport() : new BrowserTransport();
+  const transport: Transport = demo ? withDemoSleep(new DemoTransport()) : new BrowserTransport();
   if (demo) document.documentElement.dataset.demo = "true";
 
   let registry: Registry;

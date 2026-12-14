@@ -98,7 +98,14 @@ export function mountHero(store: Store): { el: HTMLElement; update(): void } {
       const delivered = valueOf(reading, cfg.output.key) ?? 0;
       const countdown = cfg.countdown ? valueOf(reading, cfg.countdown.key) : null;
       const fraction = cfg.limitW > 0 ? clamp(delivered / cfg.limitW, 0, 1) : 0;
-      fill.style.width = `${(fraction * 100).toFixed(1)}%`;
+      const prevWidth = parseFloat(fill.style.width) || 0;
+      const nextWidth = Number((fraction * 100).toFixed(1));
+      if (Math.abs(nextWidth - prevWidth) > 0.05) {
+        track.dataset.dir = nextWidth > prevWidth ? "up" : "down";
+        window.clearTimeout(Number(track.dataset.t));
+        track.dataset.t = String(window.setTimeout(() => delete track.dataset.dir, 2200));
+      }
+      fill.style.width = `${nextWidth}%`;
       // The colour ramp spans the whole track, so a short fill shows only its low end.
       fill.style.backgroundSize = `${fraction > 0 ? (100 / fraction).toFixed(1) : 100}% 100%`;
       caption.textContent = meterCaption(delivered, cfg.limitW, countdown);
