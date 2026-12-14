@@ -1,4 +1,4 @@
-import { num, unitLabel } from "../format";
+import { clamp, clock, num, unitLabel } from "../format";
 import { hourTicks } from "./axis";
 import type { Frame } from "./power";
 import { niceStep, pathOf, runs, thin, ticks } from "./scale";
@@ -39,7 +39,7 @@ export function renderCompanion(input: CompanionInput): CompanionView {
   const { width, k, frame, ts } = input;
   const font = 12 * k;
   const narrow = width / k < 520;
-  const top = 12 * k;
+  const top = 18 * k;
   const plotHeight = (narrow ? 120 : 150) * k;
   const bottom = top + plotHeight;
   const height = bottom + 28 * k;
@@ -67,16 +67,27 @@ export function renderCompanion(input: CompanionInput): CompanionView {
   }
   let low = Math.min(...inWindow);
   let high = Math.max(...inWindow);
+  // Mains voltage sits in a narrow band; a few dips to zero must not flatten it.
+  // Trim the tails so the axis shows where the readings normally are.
+  const trimmed = input.series.some((entry) => entry.unit === "V") && inWindow.length > 50;
+  if (trimmed) {
+    const sorted = [...inWindow].sort((a, b) => a - b);
+    const at = (q: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))))];
+    low = at(0.03);
+    high = at(0.97);
+  }
   if (high - low < 1e-6) {
     low -= 1;
     high += 1;
   }
   const pad = (high - low) * 0.12;
   // Quantities that cannot go below zero keep their floor at zero.
-  low = low >= 0 && low - pad < 0 ? 0 : low - pad;
+  low = !trimmed && low >= 0 && low - pad < 0 ? 0 : low - pad;
   high += pad;
   const step = niceStep(high - low, narrow ? 2 : 3);
   const y = (value: number) => bottom - ((value - low) / (high - low)) * plotHeight;
+  const clipId = `cc${Math.round(width)}${input.series.length}${Math.round(low)}`;
+  parts.push(`<defs><clipPath id="${clipId}"><rect x="${left}" y="${top - 4 * k}" width="${right - left}" height="${plotHeight + 4 * k}"/></clipPath></defs>`);
 
   for (const tick of ticks(low, high, step)) {
     const level = y(tick);
@@ -85,27 +96,61 @@ export function renderCompanion(input: CompanionInput): CompanionView {
   }
   parts.push(`<path d="M${left} ${bottom}H${right}" class="g-axis" fill="none" stroke-width="${k}"/>`);
 
+  const lines: string[] = [];
   const buckets = Math.max(60, Math.round((right - left) / (1.5 * k)));
   for (const series of input.series) {
     for (const run of runs(ts, series.values, tMin, tMax, input.gapSeconds)) {
-      parts.push(`<path d="${pathOf(thin(run, tMin, tMax, buckets), x, y)}" fill="none" stroke="${series.colour}" stroke-width="${1.8 * k}" stroke-linejoin="round"/>`);
+      lines.push(`<path d="${pathOf(thin(run, tMin, tMax, buckets), x, y)}" fill="none" stroke="${series.colour}" stroke-width="${1.8 * k}" stroke-linejoin="round"/>`);
     }
   }
+  parts.push(`<g clip-path="url(#${clipId})">${lines.join("")}</g>`);
 
-  // The latest value at the end of each line, kept apart so two labels never touch.
+  // The latest value of each line, named "Now" at its own point like the power chart.
+  const placed: Array<{ x0: number; x1: number; y: number }> = [];
   if (input.live) {
-    const ends = latest.filter((end): end is NonNullable<typeof end> => end !== null).sort((a, b) => y(a.value) - y(b.value));
+    const ends = latest.filter((end): end is NonNullable<typeof end> => end !== null && end.ts >= tMin && end.ts <= tMax).sort((a, b) => y(a.value) - y(b.value));
+    if (ends.length) parts.push(`<path d="M${x(ends[0].ts).toFixed(1)} ${top}V${bottom}" class="g-now" fill="none" stroke-width="${k}" stroke-dasharray="${2 * k} ${3 * k}"/>`);
     let floor = -Infinity;
     for (const end of ends) {
       const dotX = x(end.ts);
       const dotY = y(end.value);
-      parts.push(`<circle cx="${dotX.toFixed(1)}" cy="${dotY.toFixed(1)}" r="${4 * k}" fill="${end.series.colour}" class="g-dotring" stroke-width="${2 * k}"/>`);
-      const text = `${end.series.label} ${num(end.value, end.series.decimals)} ${unitLabel(end.series.unit)}`.trim();
-      const flip = dotX > left + (right - left) * 0.6;
-      const labelY = Math.max(dotY - 10 * k, floor + 16 * k, top + 10 * k);
+      if (dotY < top - 4 * k || dotY > bottom + 4 * k) continue;
+      parts.push(`<circle cx="${dotX.toFixed(1)}" cy="${dotY.toFixed(1)}" r="${5 * k}" fill="${end.series.colour}" class="g-dotring" stroke-width="${2 * k}"/>`);
+      const text = `Now · ${num(end.value, end.series.decimals)} ${unitLabel(end.series.unit)}`.trim();
+      const flip = dotX + text.length * 6.8 * k + 14 * k > right;
+      const labelY = Math.max(flip ? dotY - 10 * k : dotY + 4 * k, floor + 16 * k, top + 10 * k);
       floor = labelY;
-      parts.push(`<text x="${(dotX + (flip ? -10 : 10) * k).toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="${flip ? "end" : "start"}" font-size="${font}" font-weight="600" fill="${end.series.colour}" class="halo">${text}</text>`);
+      const wide = text.length * 6.8 * k;
+      const lx = dotX + (flip ? -12 : 12) * k;
+      placed.push({ x0: flip ? lx - wide : lx, x1: flip ? lx : lx + wide, y: labelY });
+      parts.push(`<text x="${lx.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="${flip ? "end" : "start"}" font-size="${font}" font-weight="600" fill="${end.series.colour}" class="halo">${text}</text>`);
     }
+    if (trimmed && !narrow) parts.push(`<text x="${left.toFixed(1)}" y="${(top - 6 * k).toFixed(1)}" font-size="${font * 0.92}" class="tx3">Axis shows the usual range</text>`);
+  }
+
+  // Each line's peak, named with its value and time, as on the power chart.
+  const peaks = input.series.map((series) => {
+    let best: { ts: number; value: number } | null = null;
+    for (let index = 0; index < ts.length; index++) {
+      const value = series.values[index];
+      if (value === null || value === undefined || ts[index] < tMin || ts[index] > tMax) continue;
+      if (!best || value > best.value) best = { ts: ts[index], value };
+    }
+    return best && best.value <= high && best.value >= low ? { series, ...best } : null;
+  }).filter((entry): entry is NonNullable<typeof entry> => entry !== null).sort((a, b) => b.value - a.value);
+  for (const peak of peaks) {
+    const px = x(peak.ts);
+    const py = y(peak.value);
+    const text = `${num(peak.value, peak.series.decimals)} ${unitLabel(peak.series.unit)} · ${clock(peak.ts, input.timezone)}`.replace("  ", " ");
+    const wide = text.length * 6.6 * k;
+    const x0 = clamp(px - wide / 2, left, right - wide);
+    let ty = py - 10 * k;
+    const clash = (yy: number) => placed.some((box) => Math.abs(box.y - yy) < 14 * k && x0 < box.x1 && x0 + wide > box.x0);
+    if (ty < top + 6 * k || clash(ty)) ty = py + 18 * k;
+    if (clash(ty)) ty = py - 26 * k;
+    placed.push({ x0, x1: x0 + wide, y: ty });
+    parts.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${3.8 * k}" fill="${peak.series.colour}" class="g-dotring" stroke-width="${1.8 * k}"/>`);
+    parts.push(`<text x="${(x0 + wide / 2).toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="middle" font-size="${font}" font-weight="600" fill="${peak.series.colour}" class="halo">${text}</text>`);
   }
 
   for (const tick of hourTicks(input.dayFrom, tMin, tMax, right - left, k, input.timezone)) {

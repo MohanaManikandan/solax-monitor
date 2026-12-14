@@ -179,6 +179,8 @@ test("the second chart shares the power chart's frame and keeps its labels apart
   const view = renderCompanion({ width: 900, k: 1, frame: power.frame, ts, gapSeconds: 99999, dayFrom: 0, timezone: "UTC", series, title: "Voltage", live: true });
   expect(view.svg).toContain("Solar 209.0 V");
   expect(view.svg).toContain("Grid 236.0 V");
+  expect(view.svg).toContain("Now · 209.0 V");
+  expect(view.svg).toContain("210.0 V · 12:00");
   expect(view.svg).not.toContain("NaN");
   expect(renderCompanion({ width: 900, k: 1, frame: power.frame, ts: [], gapSeconds: 60, dayFrom: 0, timezone: "UTC", series, title: "Voltage", live: true }).svg).toContain("No readings");
 });
