@@ -1198,11 +1198,10 @@ a.iconbtn { text-decoration: none; }
 /* Savings and Meter readings are separate pages over one model. */
 .sv[data-page="savings"] .sv-b { display: none; }
 .sv[data-page="readings"] > :not(.sv-head):not(.sv-b) { display: none; }
-@media (max-width: 899px) {
-  .sv-meter { height: 36rem; overflow: hidden; }
-  .sv-meter .sv-scroll { flex: 1; min-height: 0; overflow-y: auto; }
-  .sv-past { height: auto; max-height: 26rem; overflow: hidden; }
-  .sv-past .sv-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+@media (max-width: 1099px) {
+  .sv-meter, .sv-past { height: auto; max-height: none; overflow: visible; }
+  .sv-meter .sv-scroll { max-height: 22rem; min-height: 0; overflow-y: auto; }
+  .sv-past .sv-scroll { max-height: 18rem; min-height: 0; overflow-y: auto; }
 }
 
 /* Bars take their time so a rise or fall in output can be seen, with a sweep that shows the direction. */
