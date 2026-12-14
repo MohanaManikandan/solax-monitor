@@ -339,6 +339,12 @@ pub struct ClosedCycle {
     pub base_at: String,
     pub imp0: f64,
     pub exp0: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub imp_end: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub exp_end: Option<f64>,
     pub banked_in: f64,
     pub banked_out: f64,
     pub solar: f64,

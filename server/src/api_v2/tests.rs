@@ -555,6 +555,8 @@ longitude = 77.5946
                 base_at: "2026-11-01T08:00".into(),
                 imp0: 100.0,
                 exp0: 50.0,
+                imp_end: None,
+                exp_end: None,
                 banked_in: 0.0,
                 banked_out: 45.0,
                 solar: 300.0,
@@ -597,6 +599,8 @@ longitude = 77.5946
         let updated: SettingsState = serde_json::from_slice(&body).unwrap();
         assert_eq!(updated.ledger.readings.len(), 2);
         assert_eq!(updated.ledger.closed.len(), 1);
+        assert_eq!(updated.ledger.closed[0].imp_end, Some(110.0));
+        assert_eq!(updated.ledger.closed[0].exp_end, Some(95.0));
         assert_eq!(updated.savings.cycle_start, "2027-01-01");
         assert_eq!(updated.savings.banked0, 45.0);
 
@@ -1184,6 +1188,8 @@ longitude = 77.5946
                 base_at: "2026-10-01T08:00".into(),
                 imp0: 100.0,
                 exp0: 50.0,
+                imp_end: Some(120.0),
+                exp_end: Some(80.0),
                 banked_in: 0.0,
                 banked_out: 10.0,
                 solar: 200.0,

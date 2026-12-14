@@ -87,7 +87,6 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
       <div class="sv-a">
         <div class="sv-left">
           <section class="card sv-hero" aria-label="Savings this bill cycle">
-            <div class="sv-ramp-top" aria-hidden="true"></div>
             <div class="sv-hrow"><span class="sv-cap">Saved this bill cycle, after charges</span><span class="sv-small" data-b="cycleLine"></span></div>
             <p class="sv-msg" data-b="heroMsg" hidden></p>
             <div class="sv-hbody" data-b="heroBody">
@@ -160,9 +159,9 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
             </div>
           </section>
           <section class="card sv-past" aria-label="Past cycles">
-            <div class="sv-ch"><h2>Past cycles</h2><span class="sv-small">Saved is after networking charges</span></div>
+            <div class="sv-ch"><h2>Past cycles</h2><span class="sv-small">Units in kWh · saved is after networking charges</span></div>
             <div class="sv-scroll">
-              <div class="sv-pt head"><span>Cycle</span><span class="r">Saved</span><span class="r"><span class="lg">Networking</span><span class="sm">Network</span></span><span class="r"><span class="lg">Banked</span><span class="sm">Bank</span></span></div>
+              <div class="sv-pt head"><span>Cycle</span><span class="r"><span class="lg">Consumed</span><span class="sm">Used</span></span><span class="r"><span class="lg">Exported</span><span class="sm">Export</span></span><span class="r"><span class="lg">Self-used</span><span class="sm">Self</span></span></div>
               <div data-b="past"></div>
             </div>
           </section>
@@ -206,7 +205,6 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
           </div>
           <div class="sv-bkright"><span class="sv-small">Balance at month end</span><div class="sv-plot" data-b="bankChart"></div></div>
         </div>
-        <span class="sv-small sv-foot">Units still banked on 31 Mar are lost. Use them up before then, or they never turn into cash.</span>
       </section>
 
       <div class="sv-charts">
@@ -416,11 +414,15 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
     if (m.solarFrom) gap.textContent = `The inverter has readings from ${dayMonthOf(m.solarFrom)} only, so solar made and used at home count from then.`;
 
     // Past cycles.
+    const pastSavings = (item: SavingsModel["past"][number]): string =>
+      `<div class="sv-pm">${item.approximate ? "≈ " : ""}${inr(item.saved)} saved · ${inr(item.network)} networking · ${item.approximate ? "≈ " : ""}${units(item.bank)} banked</div>`;
+    const pastUnit = (value: number | null, extra = ""): string =>
+      `<span class="r ${value === null ? "dim" : extra}">${value === null ? "—" : units(value)}</span>`;
     b("past").innerHTML = m.past.length
       ? m.past
           .map(
             (item) => `<div class="sv-pt"><div class="sv-pc"><span class="sv-pcn">${esc(item.cycle)}</span><span class="sv-small">${esc(item.sub)}</span></div>
-              <span class="r strong">${inr(item.saved)}</span><span class="r dim">${inr(item.network)}</span><span class="r dim">${item.approximate ? "≈ " : ""}${units(item.bank)}</span></div>`,
+              ${pastUnit(item.consumed, "strong")}${pastUnit(item.exported)}${pastUnit(item.selfConsumed)}${pastSavings(item)}</div>`,
           )
           .join("")
       : `<p class="sv-empty">Closed cycles are listed here.</p>`;

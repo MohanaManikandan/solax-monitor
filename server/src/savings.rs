@@ -302,6 +302,8 @@ mod tests {
             base_at: "2026-09-01T08:00".into(),
             imp0: 5000.0,
             exp0: 2700.0,
+            imp_end: None,
+            exp_end: None,
             banked_in: 0.0,
             banked_out: 0.0,
             solar: 800.0,

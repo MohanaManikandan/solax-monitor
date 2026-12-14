@@ -93,6 +93,8 @@ CREATE TABLE IF NOT EXISTS closed_cycles (
     base_at    TEXT NOT NULL,
     imp0       REAL NOT NULL,
     exp0       REAL NOT NULL,
+    imp_end    REAL,
+    exp_end    REAL,
     banked_in  REAL NOT NULL,
     banked_out REAL NOT NULL,
     solar      REAL NOT NULL,
@@ -160,6 +162,23 @@ const DEFAULT_SLABS: [(Option<f64>, f64); 8] = [
 fn default_cycle_start(today: NaiveDate) -> String {
     let start_month = ((today.month() - 1) / 2) * 2 + 1;
     format!("{:04}-{:02}-01", today.year(), start_month)
+}
+
+/// Add newer optional columns to existing `settings` tables cleanly.
+pub fn add_missing_columns(connection: &Connection) -> Result<()> {
+    let existing: Vec<String> = {
+        let mut stmt = connection.prepare("PRAGMA table_info(closed_cycles)")?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
+    for (name, def) in [("imp_end", "imp_end REAL"), ("exp_end", "exp_end REAL")] {
+        if !existing.iter().any(|col| col == name) {
+            connection.execute_batch(&format!("ALTER TABLE closed_cycles ADD COLUMN {def};"))?;
+        }
+    }
+    Ok(())
 }
 
 /// Seed settings tables on first boot if `settings_meta` is empty.
@@ -356,7 +375,7 @@ pub fn load_ledger(connection: &Connection) -> Result<LedgerData> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
     let mut c_stmt = connection.prepare(
-        "SELECT start, end, days, base_at, imp0, exp0, banked_in, banked_out,
+        "SELECT start, end, days, base_at, imp0, exp0, imp_end, exp_end, banked_in, banked_out,
                 solar, used, gross, network, saved, eff
          FROM closed_cycles ORDER BY start ASC",
     )?;
@@ -369,14 +388,16 @@ pub fn load_ledger(connection: &Connection) -> Result<LedgerData> {
                 base_at: row.get(3)?,
                 imp0: row.get(4)?,
                 exp0: row.get(5)?,
-                banked_in: row.get(6)?,
-                banked_out: row.get(7)?,
-                solar: row.get(8)?,
-                used: row.get(9)?,
-                gross: row.get(10)?,
-                network: row.get(11)?,
-                saved: row.get(12)?,
-                eff: row.get(13)?,
+                imp_end: row.get(6)?,
+                exp_end: row.get(7)?,
+                banked_in: row.get(8)?,
+                banked_out: row.get(9)?,
+                solar: row.get(10)?,
+                used: row.get(11)?,
+                gross: row.get(12)?,
+                network: row.get(13)?,
+                saved: row.get(14)?,
+                eff: row.get(15)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -776,6 +797,12 @@ fn check_closed_cycle(errors: &mut Vec<ValidationError>, cycle: &ClosedCycle) {
     }
     check_range(errors, "closed.imp0", cycle.imp0, 0.0, 1e9, "Initial import");
     check_range(errors, "closed.exp0", cycle.exp0, 0.0, 1e9, "Initial export");
+    if let Some(imp_end) = cycle.imp_end {
+        check_range(errors, "closed.impEnd", imp_end, 0.0, 1e9, "Final import");
+    }
+    if let Some(exp_end) = cycle.exp_end {
+        check_range(errors, "closed.expEnd", exp_end, 0.0, 1e9, "Final export");
+    }
     check_range(errors, "closed.bankedIn", cycle.banked_in, 0.0, 1e7, "Banked in");
     check_range(errors, "closed.bankedOut", cycle.banked_out, 0.0, 1e7, "Banked out");
     check_range(errors, "closed.solar", cycle.solar, 0.0, 1e8, "Cycle solar");
@@ -1318,11 +1345,11 @@ pub fn replace_ledger(
     for c in &ledger.closed {
         tx.execute(
             "INSERT INTO closed_cycles (
-                start, end, days, base_at, imp0, exp0, banked_in, banked_out,
+                start, end, days, base_at, imp0, exp0, imp_end, exp_end, banked_in, banked_out,
                 solar, used, gross, network, saved, eff
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
-                c.start, c.end, c.days, c.base_at, c.imp0, c.exp0, c.banked_in, c.banked_out,
+                c.start, c.end, c.days, c.base_at, c.imp0, c.exp0, c.imp_end, c.exp_end, c.banked_in, c.banked_out,
                 c.solar, c.used, c.gross, c.network, c.saved, c.eff
             ],
         )?;
@@ -1423,13 +1450,15 @@ pub fn close_cycle(
         )?;
     }
     let c = &req.closed;
+    let imp_end = c.imp_end.or(Some(req.final_reading.imp));
+    let exp_end = c.exp_end.or(Some(req.final_reading.exp));
     tx.execute(
         "INSERT INTO closed_cycles (
-            start, end, days, base_at, imp0, exp0, banked_in, banked_out,
+            start, end, days, base_at, imp0, exp0, imp_end, exp_end, banked_in, banked_out,
             solar, used, gross, network, saved, eff
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
-            c.start, c.end, c.days, c.base_at, c.imp0, c.exp0, c.banked_in, c.banked_out,
+            c.start, c.end, c.days, c.base_at, c.imp0, c.exp0, imp_end, exp_end, c.banked_in, c.banked_out,
             c.solar, c.used, c.gross, c.network, c.saved, c.eff
         ],
     )?;
