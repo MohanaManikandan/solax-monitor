@@ -862,8 +862,8 @@ hr { height: 1px; border: 0; background: var(--line); }
 @media (max-width: 899px) {
   .sv-impact { flex-direction: column; align-items: stretch; padding: 1.5rem; }
   .sv-imphead { flex-direction: row; flex-wrap: wrap; align-items: baseline; justify-content: space-between; }
-  .sv-imp { grid-template-areas: "ico lab num"; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 0.625rem; padding: 0.875rem 1rem; border: 1px solid var(--line); border-radius: 0.875rem; background: var(--s2); }
-  .sv-impnum { font-size: 1.625rem; }
+  .sv-imp { grid-template-areas: "ico num" "ico lab"; grid-template-columns: auto minmax(0, 1fr); column-gap: 0.75rem; row-gap: 0.125rem; padding: 0.875rem 1rem; border: 1px solid var(--line); border-radius: 0.875rem; background: var(--s2); }
+  .sv-impnum { font-size: 1.5rem; }
   .sv-impl { font-size: 0.875rem; white-space: normal; }
   .sv-factors { margin: 0; order: 9; line-height: 1.5; }
 }
