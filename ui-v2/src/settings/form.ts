@@ -35,8 +35,10 @@ export interface Form {
   cycleMonths: 1 | 2;
   cycleStart: string;
   banked0: string;
+  capacityKw: string;
   cuf: string;
   networkRate: string;
+  gst: string;
   slabs: SlabForm[];
   gridKg: string;
   treeKg: string;
@@ -69,7 +71,7 @@ export function parseNumber(text: string): number {
 export function buildForm(input: { app: AppSettings; savings: SavingsSettings; base: Base; hide: boolean }): Form {
   const { app, savings, base } = input;
   const rating = app.ratingW ?? base.ratingW;
-  const array = app.arrayKw ?? savings.capacityKw;
+  const array = app.arrayKw ?? base.kwp;
   return {
     ratingW: group(rating),
     arrayKw: fixed(array),
@@ -82,8 +84,10 @@ export function buildForm(input: { app: AppSettings; savings: SavingsSettings; b
     cycleMonths: savings.cycleMonths,
     cycleStart: savings.cycleStart,
     banked0: group(savings.banked0),
+    capacityKw: fixed(savings.capacityKw),
     cuf: plain(savings.cuf * 100),
     networkRate: fixed(savings.networkRate),
+    gst: plain(savings.gst * 100),
     slabs: savings.slabs.map((slab) => ({ upTo: slab.upTo === null ? "" : String(slab.upTo), rate: fixed(slab.rate) })),
     gridKg: plain(savings.gridKgPerKwh),
     treeKg: plain(savings.treeKgPerYear),
@@ -116,8 +120,10 @@ export function validate(form: Form, today: string): Errors {
   number("arrayKw", 0.1, 10_000, "Array size", " kWp");
   number("systemCost", 1, 1e9, "System cost");
   number("banked0", 0, 1e7, "Banked units", " units");
+  number("capacityKw", 0.1, 10_000, "Commissioned capacity", " kW");
   number("cuf", 1, 100, "CUF", "%");
   number("networkRate", 0, 1000, "The network charge rate");
+  number("gst", 0, 100, "GST", "%");
   if (form.tariff === "flat") number("flatRate", 0, 1000, "The flat rate");
   number("gridKg", 0.001, 10, "Grid emissions");
   number("treeKg", 0.1, 10_000, "Tree absorption");
@@ -192,9 +198,10 @@ export function applyForm(form: Form, baseline: Form, saved: Saved, base: Base):
     cycleMonths: form.cycleMonths,
     cycleStart: form.cycleStart,
     banked0: parseNumber(form.banked0),
-    capacityKw: touched("arrayKw") ? array : saved.savings.capacityKw,
+    capacityKw: parseNumber(form.capacityKw),
     cuf: parseNumber(form.cuf) / 100,
     networkRate: parseNumber(form.networkRate),
+    gst: parseNumber(form.gst) / 100,
     systemCost: parseNumber(form.systemCost),
     gridKgPerKwh: parseNumber(form.gridKg),
     treeKgPerYear: parseNumber(form.treeKg),

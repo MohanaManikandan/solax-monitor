@@ -95,11 +95,12 @@ const TARIFF = `
       ${seg("cycleMonths", "Billing cycle length", [["1", "Monthly"], ["2", "Bi-monthly"]])}
       ${dateField("cycleStart", "Cycle starts", "The first day of the current cycle.", true)}
       ${field({ key: "banked0", label: "Banked units brought in", unit: "units", hint: "Credit TNEB already shows on your last bill." })}
-      ${field({ key: "arrayKw", label: "Plant capacity (PV)", unit: "kW", hint: "Array size. Networking charges are worked out from it.", deskHint: true, deskOnly: true })}
+      ${field({ key: "capacityKw", label: "Commissioned plant size (PV)", unit: "kW", hint: "Sanctioned by utility (e.g. 3 kW). Networking charges use this.", deskHint: true })}
       ${field({ key: "cuf", label: "CUF", unit: "%", hint: "TNERC standard. Used to estimate units generated.", deskHint: true })}
       <label class="st-f"><span class="st-l">Network charge rate</span>
         <span class="st-in" data-w="networkRate"><input type="text" inputmode="decimal" autocomplete="off" data-f="networkRate" aria-label="Network charge rate"><span class="st-u">₹ per unit</span></span>
         <span class="st-h dk" data-b="netHint"></span>${err("networkRate")}</label>
+      ${field({ key: "gst", label: "Network charge GST", unit: "%", hint: "0% unless GST is billed on top.", deskHint: true })}
       <div data-b="flatBox" class="st-f-wide" hidden>${field({ key: "flatRate", label: "Flat rate", unit: "₹ per unit", hint: "Every unit is billed at this rate." })}</div>
     </div>
   </div>
@@ -267,7 +268,11 @@ export function mountSettings(store: Store, settings: SettingsStore, onSnapshot?
       node.textContent = value ? shortDate(value) : "Set a date";
       node.classList.toggle("empty", !value);
     }
-    b("netHint").textContent = `Current rate, from 1 Jul 2024. Domestic up to 10 kW pays ${Math.round(settings.savings.domesticShare * 100)}% of it, plus ${Math.round(settings.savings.gst * 100)}% GST.`;
+    const gstVal = parseNumber(form.gst);
+    const gstPct = Number.isFinite(gstVal) ? gstVal : Math.round(settings.savings.gst * 100);
+    b("netHint").textContent = gstPct > 0
+      ? `Domestic up to 10 kW pays ${Math.round(settings.savings.domesticShare * 100)}% of it, plus ${gstPct}% GST.`
+      : `Domestic up to 10 kW pays ${Math.round(settings.savings.domesticShare * 100)}% of it.`;
     const flat = form.tariff === "flat";
     b("flatBox").hidden = !flat;
     b("slabBlock").classList.toggle("flat", flat);
@@ -349,8 +354,6 @@ export function mountSettings(store: Store, settings: SettingsStore, onSnapshot?
     if (target.dataset.f) {
       const key = target.dataset.f as keyof Form;
       (form as unknown as Record<string, unknown>)[key] = target.value;
-      // Array size appears twice: here and under the tariff.
-      if (key === "arrayKw") for (const other of inputs("arrayKw")) if (other !== target) other.value = target.value;
       touch(key);
     } else if (target.dataset.up || target.dataset.rate) {
       const index = Number(target.dataset.up ?? target.dataset.rate);
