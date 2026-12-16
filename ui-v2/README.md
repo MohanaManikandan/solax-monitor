@@ -15,14 +15,14 @@ Compared to the legacy v1 interface (`../ui/`), UI v2 is a ground-up redesign fo
 * **Weather & irradiance context:** Open-Meteo irradiance (`W/m²` vs. expected kW), high/mid/low cloud cover, UV index, wind compass, humidity, and rain charts on Home plus bulk 30-day and 7-day forecast analysis on Health.
 * **Tariff-aware Savings & Meter Ledger:** Progressive slab and flat-rate offset calculations (TNEB bi-monthly slabs, integer-rounded CUF networking charges with configurable GST, and banked units) across **Savings**, paired with monotonic meter reading logs, Past cycles energy/savings history, and atomic cycle closing on **Readings**.
 * **Actionable System Health:** 0-100 health score, energy-loss waterfall (temperature, soiling, inverter and wiring), 30-day performance ratio band, and interactive panel cleaning reminders.
-* **Shareable snapshots, themes, privacy & live motion:** Client-side **Share a snapshot** modal/bottom sheet (1x/2x/3x PNG export with Light/Dark/Auto theme override, identifier masking, copy, download, and mobile share), 12/24-hour clock switching, one-click **Hide identifiers** masking, and smooth DOM morphing (`src/lib/morph.ts`) that respects `prefers-reduced-motion`.
+* **Shareable snapshots, themes, branding & live motion:** Client-side **Share a snapshot** modal/bottom sheet (1x/2x/3x PNG export with Light/Dark/Auto theme override, identifier masking, copy, download, and mobile share), theme-aware solar header brand mark and adaptive SVG favicon/PWA manifest (`public/`), 12/24-hour clock switching, one-click **Hide identifiers** masking, and smooth DOM morphing (`src/lib/morph.ts`) that respects `prefers-reduced-motion`.
 * **Responsive fluid layout:** Adapts seamlessly from single-column phone layouts with a bottom tab bar to multi-column desktops and scaled 4K+ wallboards.
 
 ## Global Navigation & Controls
 
 Every view shares a persistent header and footer:
 
-* **Top Header:** Brand title (`SolaX Monitor · Local network · polling every 5 s`), primary navigation (**Home**, **Month**, **Year**, **Savings**, **Readings**, **Health**), sunrise/sunset pill on wide screens, live freshness indicator (`Live · X s ago` or `Asleep · resumes ...`, collapsed to a crescent moon icon on narrow screens), **Share a snapshot** button (camera icon on desktop), **Hide/Show identifiers** toggle (eye icon), and **Settings** button.
+* **Top Header:** Solar emblem brand mark (`SolaX Monitor · Local network · polling every 5 s`), primary navigation (**Home**, **Month**, **Year**, **Savings**, **Readings**, **Health**), sunrise/sunset pill on wide screens, live freshness indicator (`Live · X s ago` or `Asleep · resumes ...`, collapsed to a crescent moon icon on narrow screens), **Share a snapshot** button (camera icon on desktop), **Hide/Show identifiers** toggle (eye icon), and **Settings** button.
 * **Footer:** Displays the inverter serial (masked in privacy mode), firmware version, API version, history start date, reading count, SQLite storage size, and a **context-aware CSV export link** (`Download today as CSV`, `Download this month as CSV`, or `Download this year as CSV` backed by `/api/v2/export`).
 
 ## Page-by-Page Guide
@@ -38,8 +38,8 @@ Your real-time cockpit for live generation, daily pacing, electrical telemetry, 
   * Switch between **Full day** and **So far** windows on the current day.
   * Step with **Previous day** / **Next day**, pick any historical date with **Choose a day**, or jump back to **Today**.
   * Inspect output against the dashed **Inverter limit**, **7-day median** curve, **Peak** and **Now** markers, sunrise/sunset bounds, and an hourly outdoor temperature strip along the bottom axis.
-* **Synchronized Secondary Chart:** Toggle between **Temperature** (`Internal inverter sensor` and `Heat sink sensor`), **Voltage** (`Grid` and `Solar`, trimming outlier tails with `Axis shows the usual range`), and **Current** (`Solar` and `Grid`) aligned to the power chart axis with peak and `Now` labels.
-* **Telemetry & Lifetime Cards:** `NOW` vs. `PEAK` breakdowns for **Solar · DC**, **Grid · AC**, **Temperature** (including `Internal`, `Heat sink`, and heat derating status), and **Lifetime** totals (all-time kWh, running hours, rated power, CO₂ avoided, and estimated lifetime savings via `/api/v2/savings/summary`).
+* **Synchronized Secondary Chart:** Toggle between **Temperature** (`Internal sensor` and `Heat sink sensor`), **Voltage** (`Grid` and `Solar`, trimming outlier tails with `Axis shows the usual range`), and **Current** (`Solar` and `Grid`) aligned to the power chart axis with peak and `Now` labels.
+* **Telemetry & Lifetime Cards:** `NOW` vs. `PEAK` breakdowns for **Solar · DC**, **Grid · AC**, **Temperature** (`Internal sensor`, `Heat sink sensor`, and heat derating status), and **Lifetime** totals (all-time kWh, running hours, rated power, CO₂ avoided, and estimated lifetime savings via `/api/v2/savings/summary`).
 * **Local Conditions (Open-Meteo):** **Irradiance** (direct and diffuse W/m², expected vs. actual kW), **Cloud cover** (High/Mid/Low), **UV index**, **Weather now** (feels like, low/high, sunshine hours), **Wind** (compass and gusts), **Humidity** (5-hour trend and dew point), and **Rain** (5-hour accumulation and probability).
 
 ### 2. Month (`#/month` & `#/month/YYYY-MM`)
@@ -50,8 +50,8 @@ Track monthly momentum, compare against last month, and drill into any day.
 
 * **Month Navigation & Pacing:** Step through months, review `Generated so far` (kWh), compare daily average against the prior month, and watch the `On track for` end-of-month projection bar.
 * **7 Summary Tiles:** **Best day**, **Lowest day**, **Peak power** (with timestamp), **At the inverter's limit** (duration and top day), **Heat derating** (event count and duration), **Specific yield** (`kWh/kWp`), and **CO₂ avoided**.
-* **Daily Generation Bar Chart:** Color-coded bars (Low, High, Projected) with current and previous-month average reference lines. Click any day bar to open that day on Home.
-* **Month-to-Date Projection & Daily Range:** Cumulative pace comparison, a dot-plot showing finished-day spread (highlighting best and lowest days), and full-month CSV download from the footer.
+* **Daily Generation Bar Chart:** Solid solar-amber bars (`Projected` dashed outline for upcoming days) with current and previous-month average reference lines. Click any day bar to open that day on Home.
+* **Month-to-Date Projection & Daily Range:** Cumulative pace comparison, a dot-plot with the `Low – High generation` heat color scale showing finished-day spread (highlighting best and lowest days), and full-month CSV download from the footer.
 
 ### 3. Year (`#/year` & `#/year/YYYY`)
 
@@ -61,8 +61,8 @@ Spot seasonal trends, compare months fairly, and follow long-term output.
 
 * **Year Navigation & Forecast:** Switch years, view `Generated so far`, best month callout, recorded day count, and projected annual finish bar.
 * **9 Summary Tiles:** **Best day**, **Lowest day**, **Best month**, **Peak power**, **At the inverter's limit**, **Heat derating**, **Specific yield**, **CO₂ avoided**, and **Lifetime** (all-time generation and lifetime CO₂ avoided).
-* **Monthly Generation Bar Chart:** Jan-Dec totals with an `Average full month` reference line. Click any month bar to drill into Month.
-* **Average per Day & Daily Range:** Daily-rate bars normalized for 28/30/31-day months alongside a 12-month daily spread dot-plot, plus year-level CSV download from the footer.
+* **Monthly Generation Bar Chart:** Solid solar-amber Jan-Dec totals (with dashed projection outline on the active month) and an `Average full month` reference line. Click any month bar to drill into Month.
+* **Average per Day & Daily Range:** Daily-rate bars normalized for 28/30/31-day months alongside a 12-month daily spread dot-plot carrying the `Low – High generation` color scale, plus year-level CSV download from the footer.
 
 ### 4. Savings (`#/savings`)
 
@@ -70,10 +70,10 @@ Turn solar kWh into bill estimates, payback progress, and long-term trends.
 
 ![Savings screen in dark theme](../docs/images/ui-v2-savings.png)
 
-* **Cycle Savings & Payback Hero:** Projected net savings for the active billing cycle after networking charges, percentage of bill offset, **Bill with solar** vs. **Without solar**, effective rate per solar unit (`₹/kWh`), and a **Payback** progress bar against system cost.
+* **Cycle Savings & Payback Hero:** Projected net savings for the active billing cycle after networking charges, green percentage bar for bill offset (`Share of your bill solar removes`), **Bill with solar** vs. **Without solar**, effective rate per solar unit (`₹/kWh`), and an amber **Payback** progress bar against system cost.
 * **Slab-by-Slab Breakdown:** Shows how solar offsets your highest tariff slabs first (`SLAB · RATE`, `UNITS OFFSET BY SOLAR`, `BILL REMOVED`).
 * **Environmental Impact:** Converts lifetime CO₂ avoided into tree-years and driving km using your configured factors.
-* **Banked Units & Monthly Charts:** Banked unit balance ahead of the **31 March** financial-year boundary, monthly balance bars, and financial-year charts for **Savings by month** (`₹ thousands`), **Electricity consumption** (`kWh a month`), and **Self-consumed solar** (`kWh a month`).
+* **Banked Units & Monthly Charts:** Blue **Banked units** progress bar ahead of the **31 March** financial-year boundary, blue monthly balance bars, and financial-year charts for **Savings by month** (green, `₹ thousands`), **Electricity consumption** (teal, `kWh a month`), and **Self-consumed solar** (amber, `kWh a month`).
 
 ### 5. Readings (`#/readings`)
 
@@ -118,6 +118,7 @@ Configure system parameters, tariff slabs, impact factors, location, and UI pref
 ui-v2/
 ├── index.html
 ├── package.json
+├── public/                # Adaptive SVG/ICO favicons, Apple touch icon & site.webmanifest
 ├── tsconfig.json
 ├── vite.config.ts
 └── src/

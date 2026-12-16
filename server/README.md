@@ -250,8 +250,9 @@ Without Docker: `cargo run`, with `config.toml` in the working directory.
 
 | Route | What it gives you |
 |---|---|
-| `/` | the screens, built from `ui/` and embedded in the binary |
+| `/` | the screens, built from `ui-v2/` and embedded in the binary |
 | `/assets/...` | their scripts and styles |
+| `/favicon.svg`, `/favicon.ico`, `/apple-touch-icon.png`, `/icon-192.png`, `/icon-512.png`, `/site.webmanifest` | favicons, app icons, and web manifest from `ui-v2/dist/` |
 | `/api/v1/...` | the API, described under API v1 below |
 | `/healthz` | the one route with no token |
 
