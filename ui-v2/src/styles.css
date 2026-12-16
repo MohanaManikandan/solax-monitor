@@ -34,6 +34,21 @@
   --r0: #5b8def; --r1: #3ccfc0; --r2: #f5d33d; --r3: #f5973d;
   --cloudFill: #12151a;
   --scrim: rgba(4, 6, 8, 0.62);
+  --logoArc: #7df3ff;
+  --logoTick: rgba(125, 243, 255, 0.45);
+  --logoRing: rgba(125, 243, 255, 0.22);
+  --logoSun: #fff3c4;
+  --logoGlow: #ffa21f;
+  --logoGlowOp: 0.5;
+  --logoCell0: #2d62d6;
+  --logoCell1: #13307e;
+  --logoCell2: #0a1a4a;
+  --logoGrid: rgba(143, 184, 255, 0.38);
+  --logoBus: rgba(255, 211, 107, 0.9);
+  --logoFrame: rgba(255, 227, 160, 0.85);
+  --logoGlint0: #ffe9a0;
+  --logoGlint1: #ffb02e;
+  --logoGlint2: #ff7a10;
   color-scheme: dark;
 }
 
@@ -65,6 +80,21 @@
     --r0: #3f6fd8; --r1: #0e9d91; --r2: #d99a00; --r3: #d9731a;
     --cloudFill: #ffffff;
     --scrim: rgba(18, 22, 28, 0.38);
+    --logoArc: #0e7490;
+    --logoTick: rgba(14, 116, 144, 0.52);
+    --logoRing: rgba(14, 116, 144, 0.28);
+    --logoSun: #d97706;
+    --logoGlow: #f59e0b;
+    --logoGlowOp: 0.28;
+    --logoCell0: #1e40af;
+    --logoCell1: #13307e;
+    --logoCell2: #091538;
+    --logoGrid: rgba(147, 197, 253, 0.48);
+    --logoBus: #f59e0b;
+    --logoFrame: #92400e;
+    --logoGlint0: #fde68a;
+    --logoGlint1: #f59e0b;
+    --logoGlint2: #ea580c;
     color-scheme: light;
   }
 }
@@ -96,6 +126,21 @@
     --r0: #3f6fd8; --r1: #0e9d91; --r2: #d99a00; --r3: #d9731a;
     --cloudFill: #ffffff;
     --scrim: rgba(18, 22, 28, 0.38);
+    --logoArc: #0e7490;
+    --logoTick: rgba(14, 116, 144, 0.52);
+    --logoRing: rgba(14, 116, 144, 0.28);
+    --logoSun: #d97706;
+    --logoGlow: #f59e0b;
+    --logoGlowOp: 0.28;
+    --logoCell0: #1e40af;
+    --logoCell1: #13307e;
+    --logoCell2: #091538;
+    --logoGrid: rgba(147, 197, 253, 0.48);
+    --logoBus: #f59e0b;
+    --logoFrame: #92400e;
+    --logoGlint0: #fde68a;
+    --logoGlint1: #f59e0b;
+    --logoGlint2: #ea580c;
     color-scheme: light;
 }
 
@@ -125,6 +170,21 @@
   --ramp: linear-gradient(90deg, #5b8def 0%, #3ccfc0 33%, #f5d33d 67%, #f5973d 100%);
   --r0: #5b8def; --r1: #3ccfc0; --r2: #f5d33d; --r3: #f5973d;
   --cloudFill: #12151a;
+  --logoArc: #7df3ff;
+  --logoTick: rgba(125, 243, 255, 0.45);
+  --logoRing: rgba(125, 243, 255, 0.22);
+  --logoSun: #fff3c4;
+  --logoGlow: #ffa21f;
+  --logoGlowOp: 0.5;
+  --logoCell0: #2d62d6;
+  --logoCell1: #13307e;
+  --logoCell2: #0a1a4a;
+  --logoGrid: rgba(143, 184, 255, 0.38);
+  --logoBus: rgba(255, 211, 107, 0.9);
+  --logoFrame: rgba(255, 227, 160, 0.85);
+  --logoGlint0: #ffe9a0;
+  --logoGlint1: #ffb02e;
+  --logoGlint2: #ff7a10;
   color-scheme: dark;
 }
 
@@ -191,8 +251,8 @@ hr { height: 1px; border: 0; background: var(--line); }
 }
 
 .brand { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
-.mark { display: grid; place-items: center; flex: none; width: 2.25rem; height: 2.25rem; border-radius: 0.65rem; background: var(--solar); }
-.mark svg { width: 1.25rem; height: 1.25rem; }
+.mark { display: grid; place-items: center; flex: none; width: 2.5rem; height: 2.5rem; }
+.mark svg { width: 100%; height: 100%; display: block; }
 .brand-copy { min-width: 0; }
 .brand-copy h1 { white-space: nowrap; font-size: 1.125rem; font-weight: 600; letter-spacing: -0.01em; }
 .brand-copy p { color: var(--t3); font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
