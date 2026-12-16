@@ -73,7 +73,7 @@ export function renderPower(input: PowerInput): PowerView {
   const right = width - rightMargin(k);
   const top = 34 * k;
   // Taller as the chart widens, so a wide screen keeps a chart and not a ribbon.
-  const plotHeight = (narrow ? 175 : Math.min(230, Math.max(170, (width / k) * 0.15))) * k;
+  const plotHeight = (narrow ? 190 : Math.min(300, Math.max(200, (width / k) * 0.18))) * k;
   const bottom = top + plotHeight;
   const hours = input.weather.filter((hour) => hour.valid_at >= tMin && hour.valid_at <= tMax);
   const ribbon = hours.length > 0;

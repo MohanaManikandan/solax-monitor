@@ -28,7 +28,7 @@ See [`server/README.md`](server/README.md) for server configuration, the metrics
 - **Bill & Payback Tracking (`Savings`)**: Slab-based electricity tariff calculations (including TNEB bi-monthly slabs, networking charges with configurable GST, and banked units), environmental impact metrics, payback progress, and monthly savings, consumption, and self-consumed solar charts.
 - **Meter Readings & Cycle History (`Readings`)**: SQLite-backed import/export meter reading logs, atomic cycle closing with persisted closing registers (`impEnd`, `expEnd`), networking charge breakdowns, and Past cycles totals for imported, exported, solar generation, and self-consumed energy alongside cycle savings.
 - **System Diagnostics (`Health`)**: 0-100 health score, energy-loss waterfall (temperature, soiling, inverter/wiring), 30-day performance ratio band, fault event tracking, and panel cleaning reminders.
-- **Settings, Themes, Snapshots & Exports (`Settings`, Header & Footer)**: Server-backed site, tariff, impact, and location settings, Auto/Light/Dark themes, one-click identifier masking (inverter serial and address), full-page **Share a snapshot** PNG export (1x/2x/3x with theme and privacy controls), and CSV exports for any day, month, or year.
+- **Settings, Themes, Snapshots & Exports (`Settings`, Header & Footer)**: Server-backed site, tariff, impact, and location settings, Auto/Light/Dark themes with theme-aware solar favicon and web manifest, one-click identifier masking (inverter serial and address), full-page **Share a snapshot** PNG export (1x/2x/3x with theme and privacy controls), and CSV exports for any day, month, or year.
 
 | Month | Year | Health |
 | :---: | :---: | :---: |
