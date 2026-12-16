@@ -77,6 +77,12 @@ pub fn router(state: AppState) -> Router {
     let page = Router::new()
         .route("/", get(index))
         .route("/assets/{*path}", get(asset))
+        .route("/favicon.svg", get(root_asset))
+        .route("/favicon.ico", get(root_asset))
+        .route("/apple-touch-icon.png", get(root_asset))
+        .route("/icon-192.png", get(root_asset))
+        .route("/icon-512.png", get(root_asset))
+        .route("/site.webmanifest", get(root_asset))
         .layer(tower_http::compression::CompressionLayer::new());
 
     let protected = page
@@ -223,12 +229,23 @@ async fn asset(axum::extract::Path(path): axum::extract::Path<String>) -> Respon
     serve_asset(&format!("assets/{path}"))
 }
 
+async fn root_asset(uri: axum::http::Uri) -> Response {
+    serve_asset(uri.path().trim_start_matches('/'))
+}
+
 fn serve_asset(path: &str) -> Response {
     match Assets::get(path) {
         Some(file) => {
-            let mime = mime_guess::from_path(path).first_or_octet_stream();
+            let mime = if path.ends_with(".webmanifest") {
+                "application/manifest+json".to_string()
+            } else {
+                mime_guess::from_path(path)
+                    .first_or_octet_stream()
+                    .as_ref()
+                    .to_string()
+            };
             (
-                [(header::CONTENT_TYPE, mime.as_ref().to_string())],
+                [(header::CONTENT_TYPE, mime)],
                 file.data.into_owned(),
             )
                 .into_response()

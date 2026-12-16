@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 2 60 60">
+<style>
+.arc { stroke: #7df3ff; }
+.bus { stroke: #ffd36b; }
+.grid { stroke: #8fb8ff; stroke-opacity: .6; }
+.frame { stroke: #ffe3a0; }
+.c0 { stop-color: #3b72e8; }
+.c1 { stop-color: #10286a; }
+.g0 { stop-color: #ffe9a0; }
+.g1 { stop-color: #ffb02e; stop-opacity: .6; }
+.g2 { stop-color: #ff7a10; stop-opacity: 0; }
+@media (prefers-color-scheme: light) {
+  .arc { stroke: #0e7490; }
+  .bus { stroke: #f59e0b; }
+  .grid { stroke: #93c5fd; stroke-opacity: .65; }
+  .frame { stroke: #92400e; }
+  .c0 { stop-color: #1e40af; }
+  .c1 { stop-color: #091538; }
+  .g0 { stop-color: #fde68a; }
+  .g1 { stop-color: #f59e0b; stop-opacity: .45; }
+  .g2 { stop-color: #ea580c; stop-opacity: 0; }
+}
+</style>
+<defs>
+<linearGradient id="cell" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="c0"/><stop offset="1" class="c1"/></linearGradient>
+<radialGradient id="glint" cx=".22" cy=".18" r=".8"><stop offset="0" class="g0"/><stop offset=".5" class="g1"/><stop offset="1" class="g2"/></radialGradient>
+<clipPath id="o"><path d="M22 14H42L50 22V42L42 50H22L14 42V22Z"/></clipPath>
+</defs>
+<path class="arc" d="M32 4.5A27.5 27.5 0 1 1 5.2 38.5" fill="none" stroke-width="4" stroke-linecap="round"/>
+<path d="M22 14H42L50 22V42L42 50H22L14 42V22Z" fill="url(#cell)"/>
+<g clip-path="url(#o)"><path class="bus" d="M14 25.5H50M14 38.5H50" stroke-width="2.6"/><path class="grid" d="M32 14V50" stroke-width="1.6"/><rect x="14" y="14" width="36" height="36" fill="url(#glint)"/></g>
+<path class="frame" d="M22 14H42L50 22V42L42 50H22L14 42V22Z" fill="none" stroke-width="2" stroke-linejoin="round"/>
+</svg>

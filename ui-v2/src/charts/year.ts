@@ -50,13 +50,12 @@ export interface MonthlyInput {
   width: number;
   k: number;
   model: YearModel;
-  stops: Stops;
   unit: string;
 }
 
 /** One bar for each month; the one still running carries a dashed outline at where it is heading. */
 export function renderMonthly(input: MonthlyInput): string {
-  const { width, k, model, stops } = input;
+  const { width, k, model } = input;
   const box = boxOf(width, k);
   const { narrow } = box;
   const padTop = 34 * k;
@@ -76,9 +75,6 @@ export function renderMonthly(input: MonthlyInput): string {
     out.push(`<text class="tx3" x="${f(box.left - 10 * k)}" y="${f(y(tick) + 4 * k)}" text-anchor="end" font-size="${f(11 * k)}">${tick === ymax && !narrow ? `${tick} ${esc(input.unit)}` : tick}</text>`);
   }
 
-  const shown = tops.filter((_, index) => model.months[index].state !== "none");
-  const hi = Math.max(1, ...shown);
-  const lo = hi * 0.27;
   const bestIndex = model.bestMonth ? model.months.findIndex((entry) => entry.month === model.bestMonth?.month) : -1;
   const firstIndex = firstWithReadings(model);
 
@@ -96,14 +92,13 @@ export function renderMonthly(input: MonthlyInput): string {
     const topValue = tops[index];
     const barTop = y(entry.total);
     const outerTop = y(topValue);
-    const colour = rampAt(stops, (topValue - lo) / Math.max(1e-9, hi - lo));
     const label = current && entry.projected !== null ? `≈ ${Math.round(entry.projected)}` : narrow ? String(Math.round(entry.total)) : entry.total.toFixed(1);
     const strong = index === bestIndex || current;
     const parts: string[] = [];
     if (current && entry.projected !== null) {
       parts.push(`<path class="g-proj" d="M${f(barX)} ${f(base)}V${f(outerTop + 6 * k)}Q${f(barX)} ${f(outerTop)} ${f(barX + 6 * k)} ${f(outerTop)}H${f(barX + barW - 6 * k)}Q${f(barX + barW)} ${f(outerTop)} ${f(barX + barW)} ${f(outerTop + 6 * k)}V${f(base)}" fill="none" stroke-width="${f(1.5 * k)}" stroke-dasharray="${f(5 * k)} ${f(4 * k)}"/>`);
     }
-    parts.push(`<path d="${barPath(barX, barTop, barW, base - barTop, 6 * k)}" style="fill:${current ? rampAt(stops, (topValue - lo) / Math.max(1e-9, hi - lo)) : colour}"/>`);
+    parts.push(`<path d="${barPath(barX, barTop, barW, base - barTop, 6 * k)}" style="fill:var(--solar)"/>`);
     if (current && !narrow && barW > 44 * k && base - barTop > 30 * k) {
       parts.push(`<text x="${f(middle)}" y="${f(barTop + 20 * k)}" text-anchor="middle" font-size="${f(12 * k)}" font-weight="600" fill="#14100A">${entry.total.toFixed(1)}</text>`);
     }

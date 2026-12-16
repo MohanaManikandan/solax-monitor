@@ -45,6 +45,21 @@ const DARK_TOKENS: Record<string, string> = {
   "--r2": "#f5d33d",
   "--r3": "#f5973d",
   "--cloudFill": "#12151a",
+  "--logoArc": "#7df3ff",
+  "--logoTick": "rgba(125, 243, 255, 0.45)",
+  "--logoRing": "rgba(125, 243, 255, 0.22)",
+  "--logoSun": "#fff3c4",
+  "--logoGlow": "#ffa21f",
+  "--logoGlowOp": "0.5",
+  "--logoCell0": "#2d62d6",
+  "--logoCell1": "#13307e",
+  "--logoCell2": "#0a1a4a",
+  "--logoGrid": "rgba(143, 184, 255, 0.38)",
+  "--logoBus": "rgba(255, 211, 107, 0.9)",
+  "--logoFrame": "rgba(255, 227, 160, 0.85)",
+  "--logoGlint0": "#ffe9a0",
+  "--logoGlint1": "#ffb02e",
+  "--logoGlint2": "#ff7a10",
 };
 
 const LIGHT_TOKENS: Record<string, string> = {
@@ -76,6 +91,21 @@ const LIGHT_TOKENS: Record<string, string> = {
   "--r2": "#d99a00",
   "--r3": "#d9731a",
   "--cloudFill": "#ffffff",
+  "--logoArc": "#0e7490",
+  "--logoTick": "rgba(14, 116, 144, 0.52)",
+  "--logoRing": "rgba(14, 116, 144, 0.28)",
+  "--logoSun": "#d97706",
+  "--logoGlow": "#f59e0b",
+  "--logoGlowOp": "0.28",
+  "--logoCell0": "#1e40af",
+  "--logoCell1": "#13307e",
+  "--logoCell2": "#091538",
+  "--logoGrid": "rgba(147, 197, 253, 0.48)",
+  "--logoBus": "#f59e0b",
+  "--logoFrame": "#92400e",
+  "--logoGlint0": "#fde68a",
+  "--logoGlint1": "#f59e0b",
+  "--logoGlint2": "#ea580c",
 };
 
 export function themeTokens(theme: "light" | "dark"): Record<string, string> {

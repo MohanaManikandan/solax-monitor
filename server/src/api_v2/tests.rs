@@ -1606,3 +1606,32 @@ longitude = 77.5946
         assert!(summary.effective_rate_inr_per_kwh.unwrap() > 0.0);
         assert!(summary.lifetime_saved_inr.unwrap() > 0.0);
     }
+
+    #[tokio::test]
+    async fn root_favicon_and_manifest_assets_are_served_with_expected_content_types() {
+        use tower::ServiceExt;
+
+        let (_folder, state) = test_support::app_state();
+        for (path, expected_mime) in [
+            ("/favicon.svg", "image/svg+xml"),
+            ("/favicon.ico", "image/x-icon"),
+            ("/apple-touch-icon.png", "image/png"),
+            ("/icon-192.png", "image/png"),
+            ("/icon-512.png", "image/png"),
+            ("/site.webmanifest", "application/manifest+json"),
+        ] {
+            let request = axum::http::Request::builder()
+                .uri(path)
+                .header("x-auth-token", TOKEN)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let response = crate::api::router(state.clone()).oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let ct = response
+                .headers()
+                .get(axum::http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            assert_eq!(ct, expected_mime, "{path}");
+        }
+    }

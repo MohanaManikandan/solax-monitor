@@ -157,12 +157,11 @@ decimals = 2
 
 [[inverter]]
 key = "inverter_temperature"
-label = "Internal"
+label = "Internal sensor"
 unit = "C"
 index = 23
 chart = "temperature"
 peak = "all_day"
-note = "Internal inverter sensor"
 
 [[inverter]]
 key = "run_mode"
@@ -178,12 +177,11 @@ note = "Constant on this unit"
 
 [[inverter]]
 key = "secondary_temperature"
-label = "Heat sink"
+label = "Heat sink sensor"
 unit = "C"
 index = 24
 chart = "temperature"
 peak = "all_day"
-note = "Heat sink sensor"
 
 # Counts down from about 60 in steps of 5 before the inverter feeds the grid.
 [[inverter]]

@@ -84,7 +84,7 @@ test("tiles and insights read from the figures", () => {
 test("the charts draw at every size without broken numbers", () => {
   const model = build();
   for (const [width, k] of [[1100, 1], [330, 1], [2400, 2]] as const) {
-    const monthly = renderMonthly({ width, k, model, stops: STOPS, unit: "kWh" });
+    const monthly = renderMonthly({ width, k, model, unit: "kWh" });
     const perDay = renderPerDay({ width, k, model, unit: "kWh" });
     const range = renderYearRange({ width, k, model, stops: STOPS, unit: "kWh" });
     for (const svg of [monthly, perDay, range]) {
@@ -97,7 +97,7 @@ test("the charts draw at every size without broken numbers", () => {
   }
   const none = buildYear({ year: "2025", rows: [], today: "2026-12-10", capacity: { kw: 3 }, co2KgPerKwh: 0.7, projection: null, earliestDate: null, liveLifetimeKwh: null });
   expect(none.recorded).toBe(0);
-  expect(renderMonthly({ width: 900, k: 1, model: none, stops: STOPS, unit: "kWh" })).not.toContain("NaN");
+  expect(renderMonthly({ width: 900, k: 1, model: none, unit: "kWh" })).not.toContain("NaN");
   expect(renderPerDay({ width: 900, k: 1, model: none, unit: "kWh" })).not.toContain("NaN");
   expect(renderYearRange({ width: 900, k: 1, model: none, stops: STOPS, unit: "kWh" })).not.toContain("NaN");
 });
