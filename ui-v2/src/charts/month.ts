@@ -78,14 +78,13 @@ export interface DailyInput {
   width: number;
   k: number;
   model: MonthModel;
-  stops: Stops;
   unit: string;
   decimals: number;
 }
 
 /** One bar per day of the month; the days still to come sit on a shaded panel as dashed outlines at the average. */
 export function renderDaily(input: DailyInput): string {
-  const { width, k, model, stops } = input;
+  const { width, k, model } = input;
   const narrow = width / k < 560;
   const cells = model.cells;
   const count = cells.length;
@@ -103,8 +102,6 @@ export function renderDaily(input: DailyInput): string {
   const highest = Math.max(1, ...values, model.average ?? 0, previousAverage ?? 0, model.forecast?.todayExpected ?? 0);
   const { step, top: ymax } = axisMax(highest * 1.12, 5);
   const y = (value: number) => top + plotHeight - (value / ymax) * plotHeight;
-  const low = values.length ? Math.min(...values) : 0;
-  const spreadOfValues = values.length ? Math.max(...values) - low : 0;
   const showValues = column >= 26 * k;
   const showLetters = column >= 22 * k;
   const font = 11 * k;
@@ -129,7 +126,6 @@ export function renderDaily(input: DailyInput): string {
 
   const best = model.completed >= 3 && model.best && model.lowest && model.best.date !== model.lowest.date ? model.best : null;
   const lowest = best ? model.lowest : null;
-  const ink = (cell: Cell) => rampAt(stops, spreadOfValues > 0 ? ((cell.kwh as number) - low) / spreadOfValues : 0.5);
 
   cells.forEach((cell, index) => {
     const x = left + index * column + (column - barWidth) / 2;
@@ -146,7 +142,7 @@ export function renderDaily(input: DailyInput): string {
     const isBest = best?.date === cell.date;
     out.push(`<g class="m-bar" data-date="${cell.date}" tabindex="0" role="link" aria-label="${esc(label)}. Open that day."><title>${esc(label)}</title>`);
     out.push(`<rect x="${f(left + index * column)}" y="${f(top)}" width="${f(column)}" height="${f(plotHeight)}" fill="transparent"/>`);
-    out.push(`<path d="${barPath(x, y(cell.kwh), barWidth, barHeight, 4 * k)}" style="fill:${cell.state === "today" ? "var(--solar)" : ink(cell)}"/>`);
+    out.push(`<path d="${barPath(x, y(cell.kwh), barWidth, barHeight, 4 * k)}" style="fill:var(--solar)${cell.state === "today" ? ";fill-opacity:0.6" : ""}"/>`);
     if (cell.state === "today" && model.forecast && model.forecast.todayExpected > cell.kwh) {
       const topExpected = y(model.forecast.todayExpected);
       out.push(`<path class="g-proj" d="${barPath(x, topExpected, barWidth, y(cell.kwh) - topExpected, 3 * k)}" fill="none" stroke-width="${f(1.25 * k)}" stroke-dasharray="${f(3 * k)} ${f(3 * k)}"/>`);

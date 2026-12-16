@@ -132,7 +132,6 @@ export function mountMonth(store: Store, data: MonthData): MonthView {
       <section class="card m-charts" aria-label="Generation charts">
         <div class="chead"><h2>Daily generation</h2>
           <div class="legend">
-            <span class="k">Low<i class="m-ramp"></i>High generation</span>
             <span class="k"><i class="m-dashsw"></i>Projected</span>
             <span class="k"><i class="m-avgsw"></i><span data-b="avgName">Average</span></span>
             <span class="k"><i class="m-prevsw"></i><span data-b="prevName">Last month's average</span></span>
@@ -143,7 +142,7 @@ export function mountMonth(store: Store, data: MonthData): MonthView {
         <div class="chead"><h2>Month to date and projection</h2><span class="dim" data-b="cumNote"></span></div>
         <div class="plot m-plot" data-b="cumulative"></div>
         <hr>
-        <div class="chead"><h2>Daily range</h2><span class="dim" data-b="rangeNote"></span></div>
+        <div class="chead"><h2>Daily range</h2><div class="legend"><span class="k">Low<i class="m-ramp"></i>High generation</span><span class="dim" data-b="rangeNote"></span></div></div>
         <div class="plot m-plot" data-b="range"></div>
       </section>
     </div>`);
@@ -248,7 +247,7 @@ export function mountMonth(store: Store, data: MonthData): MonthView {
     const k = remPixels() / 16;
     const width = Math.floor(dailyEl.clientWidth);
     if (width < 200) return;
-    dailyEl.innerHTML = renderDaily({ width, k, model, stops, unit, decimals });
+    dailyEl.innerHTML = renderDaily({ width, k, model, unit, decimals });
     cumulativeEl.innerHTML = renderCumulative({ width, k, model, unit });
     // A phone gets the design's one-line strip instead of the two-row plot.
     rangeEl.innerHTML =

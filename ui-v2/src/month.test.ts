@@ -128,12 +128,12 @@ test("the charts draw at every size without broken numbers", () => {
   expect(axisMax(24, 5)).toEqual({ step: 5, top: 25 });
   for (const [width, k] of [[1100, 1], [330, 1], [2400, 2]] as const) {
     const model = build();
-    for (const svg of [renderDaily({ width, k, model, stops: STOPS, unit: "kWh", decimals: 1 }), renderCumulative({ width, k, model, unit: "kWh" }), renderRange({ width, k, model, stops: STOPS, unit: "kWh" })]) {
+    for (const svg of [renderDaily({ width, k, model, unit: "kWh", decimals: 1 }), renderCumulative({ width, k, model, unit: "kWh" }), renderRange({ width, k, model, stops: STOPS, unit: "kWh" })]) {
       expect(svg).not.toContain("NaN");
       expect(svg).not.toContain("undefined");
       expect(svg.startsWith("<svg")).toBe(true);
     }
-    const daily = renderDaily({ width, k, model, stops: STOPS, unit: "kWh", decimals: 1 });
+    const daily = renderDaily({ width, k, model, unit: "kWh", decimals: 1 });
     expect(daily.match(/class="m-bar"/g)).toHaveLength(9);
     expect(daily).toContain("Best");
   }
