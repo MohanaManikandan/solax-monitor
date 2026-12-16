@@ -93,7 +93,7 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
               <div class="sv-big"><span class="sv-fig" data-b="saved">–</span><span class="sv-proj">projected</span></div>
               <div class="sv-cut">
                 <div class="sv-split"><span class="sv-t2">Share of your bill solar removes</span><b data-b="cutPct"></b></div>
-                <div class="sv-track thick"><i class="ramp" data-b="cutBar"></i></div>
+                <div class="sv-track thick"><i class="ok" data-b="cutBar"></i></div>
                 <div class="sv-split small"><span data-b="withTxt"></span><span data-b="withoutTxt"></span></div>
               </div>
               <div class="sv-lines">
@@ -198,7 +198,7 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
         <div class="sv-bkbody">
           <div class="sv-bkleft">
             <div class="sv-bknow"><span class="sv-bkfig" data-b="bankNow">–</span><span class="sv-t2">units banked now</span></div>
-            <div class="sv-bkbar"><div class="sv-track slim"><i class="ramp" data-b="bankBar"></i></div><div class="sv-split small"><span data-b="fyStart"></span><span data-b="toLapse"></span><span data-b="fyEnd"></span></div></div>
+            <div class="sv-bkbar"><div class="sv-track slim"><i class="bank" data-b="bankBar"></i></div><div class="sv-split small"><span data-b="fyStart"></span><span data-b="toLapse"></span><span data-b="fyEnd"></span></div></div>
             ${row("Brought in at start of cycle", `<span data-b="bkIn">–</span>`)}
             ${row("Added this cycle so far", `<span data-b="bkAdded">–</span>`)}
             ${row(`<span data-b="bkEndLabel">Expected by cycle end</span>`, `<span data-b="bkEnd">–</span>`)}
@@ -306,7 +306,7 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
     const letters = monthly.map((point) => point.letter);
     const names = monthly.map((point) => point.name);
     const partial = monthly.map((point) => point.partial);
-    const draw = (name: string, values: Array<number | null>, options: { format: (value: number) => string; barHeight: number; title: string; ramp?: boolean; fillClass?: string; wide: number; limit?: number }) => {
+    const draw = (name: string, values: Array<number | null>, options: { format: (value: number) => string; barHeight: number; title: string; fillClass?: string; wide: number; limit?: number }) => {
       const host = b(name);
       const width = Math.floor(host.clientWidth);
       if (width < 120) return;
@@ -315,17 +315,17 @@ export function mountSavings(store: Store, data: SavingsData, shared: SettingsSt
       const labels = !narrow && width / k / count >= 24;
       host.innerHTML = renderMonthBars({
         width, k, values: values.slice(0, count), partial: partial.slice(0, count), letters: letters.slice(0, count), names: names.slice(0, count),
-        format: options.format, ramp: options.ramp ? stops : undefined, fillClass: options.fillClass,
+        format: options.format, fillClass: options.fillClass,
         barHeight: narrow ? options.barHeight : options.wide, labels, title: options.title,
       });
     };
     const lastWithData = monthly.reduce((last, point, index) => (point.used !== null ? index : last), -1);
     const narrowSave = b("saveChart").clientWidth / k < 380;
     const saveCount = narrowSave ? Math.max(1, lastWithData + 1) : monthly.length;
-    draw("saveChart", monthly.map((point) => point.savings), { format: (value) => `${(value / 1000).toFixed(1)}k`, barHeight: 72, wide: 150, title: "Savings by month, April to March", ramp: true, limit: saveCount });
+    draw("saveChart", monthly.map((point) => point.savings), { format: (value) => `${(value / 1000).toFixed(1)}k`, barHeight: 72, wide: 150, title: "Savings by month, April to March", fillClass: "g-bar-ok", limit: saveCount });
     draw("useChart", monthly.map((point) => point.used), { format: (value) => String(Math.round(value)), barHeight: 110, wide: 150, title: "Electricity consumption by month", fillClass: "g-bar-ac" });
     draw("selfChart", monthly.map((point) => point.self), { format: (value) => String(Math.round(value)), barHeight: 110, wide: 150, title: "Self-consumed solar by month", fillClass: "g-bar-solar" });
-    draw("bankChart", monthly.map((point) => point.banked), { format: (value) => String(Math.round(value)), barHeight: 110, wide: 150, title: "Banked units at month end", fillClass: "g-bar-ok" });
+    draw("bankChart", monthly.map((point) => point.banked), { format: (value) => String(Math.round(value)), barHeight: 110, wide: 150, title: "Banked units at month end", fillClass: "g-bar-bank" });
   };
 
   function paint(): void {
