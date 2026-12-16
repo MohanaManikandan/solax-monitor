@@ -217,9 +217,9 @@ button { font: inherit; color: inherit; }
 
 .page {
   display: grid;
-  gap: 1.25rem;
+  gap: 1rem;
   width: 100%;
-  padding: clamp(1rem, 2.4vw, 3rem);
+  padding: clamp(0.875rem, 1.3vw, 1.35rem) clamp(1rem, 2.4vw, 3rem);
 }
 
 .banner {
@@ -330,14 +330,14 @@ hr { height: 1px; border: 0; background: var(--line); }
 
 /* ---- the top row: hero, chart, lifetime ------------------------------- */
 
-.row-a { display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr); }
+.row-a { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
 .row-a > .hero { order: 1; }
 .row-a > .chart-card { order: 2; }
 .row-a > .lifetime { order: 3; }
 
 /* ---- hero ------------------------------------------------------------- */
 
-.hero { display: flex; flex-direction: column; gap: 1.25rem; padding: clamp(1.1rem, 1.8vw, 1.5rem); }
+.hero { display: flex; flex-direction: column; gap: 1rem; padding: clamp(1rem, 1.5vw, 1.35rem); }
 .chip {
   display: inline-flex;
   align-items: center;
@@ -355,7 +355,7 @@ hr { height: 1px; border: 0; background: var(--line); }
 .chip > span:first-child { display: inline-flex; }
 
 .hero-number { display: flex; align-items: baseline; gap: 0.5rem; }
-.hero-number .big { font-size: clamp(3.5rem, 18vw, 5.75rem); font-weight: 600; line-height: 1; letter-spacing: -0.04em; }
+.hero-number .big { font-size: clamp(3.25rem, 14vw, 4.75rem); font-weight: 600; line-height: 1; letter-spacing: -0.04em; }
 .hero-number .unit { color: var(--t2); font-size: 1.6rem; font-weight: 500; }
 
 .meter { display: grid; gap: 0.5rem; }
@@ -385,7 +385,7 @@ hr { height: 1px; border: 0; background: var(--line); }
 
 /* ---- chart card ------------------------------------------------------- */
 
-.chart-card { display: flex; flex-direction: column; gap: 0.75rem; }
+.chart-card { display: flex; flex-direction: column; gap: 0.5rem; }
 .chart-card.historical { border-color: color-mix(in srgb, var(--solar) 40%, var(--line)); }
 .chead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; }
 .chead h2 { font-size: 1.125rem; font-weight: 600; letter-spacing: -0.01em; }
@@ -455,8 +455,8 @@ hr { height: 1px; border: 0; background: var(--line); }
 
 /* ---- readings panels -------------------------------------------------- */
 
-.panels { display: grid; gap: 1.25rem; grid-template-columns: minmax(0, 1fr); }
-.panel { display: flex; flex-direction: column; gap: 1rem; padding: clamp(1.1rem, 1.6vw, 1.5rem); }
+.panels { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+.panel { display: flex; flex-direction: column; gap: 0.875rem; padding: clamp(1rem, 1.4vw, 1.35rem); }
 .panel h2 { display: flex; align-items: center; gap: 0.5rem; font-size: 1rem; font-weight: 600; letter-spacing: -0.01em; }
 .sw { width: 0.625rem; height: 0.625rem; border-radius: 0.1875rem; }
 .headline { display: grid; gap: 0.6rem; }
@@ -1198,7 +1198,6 @@ a.iconbtn { text-decoration: none; }
   .hl-acts { flex: 1 1 100%; }
   .hl-facts { width: 100%; }
 }
-
 .row-link { color: inherit; text-decoration: none; }
 .row-link:hover { text-decoration: underline; }
 .row-link.empty { color: var(--t3); font-weight: 400; }

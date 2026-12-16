@@ -40,7 +40,7 @@ export function renderCompanion(input: CompanionInput): CompanionView {
   const font = 12 * k;
   const narrow = width / k < 520;
   const top = 18 * k;
-  const plotHeight = (narrow ? 120 : 150) * k;
+  const plotHeight = (narrow ? 110 : 116) * k;
   const bottom = top + plotHeight;
   const height = bottom + 28 * k;
   const { left, right, tMin, tMax } = frame;
