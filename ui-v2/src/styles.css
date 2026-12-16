@@ -692,7 +692,7 @@ hr { height: 1px; border: 0; background: var(--line); }
 .m-charts { display: flex; flex-direction: column; gap: 0.875rem; padding: 1.5rem; border-radius: 1.25rem; }
 .m-charts .chead { align-items: baseline; }
 .m-charts .chead .dim { font-size: 0.8125rem; color: var(--t2); }
-.m-charts hr { margin: 0.625rem 0 0.125rem; }
+.m-charts hr { flex: none; margin: 0.875rem 0 0.25rem; }
 .m-plot svg { overflow: visible; }
 .m-bar { cursor: pointer; outline: none; }
 .m-bar:hover path:first-of-type, .m-bar:focus-visible path:first-of-type { filter: brightness(1.18); }

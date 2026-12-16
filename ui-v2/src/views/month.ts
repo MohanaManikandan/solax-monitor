@@ -142,7 +142,7 @@ export function mountMonth(store: Store, data: MonthData): MonthView {
         <div class="chead"><h2>Month to date and projection</h2><span class="dim" data-b="cumNote"></span></div>
         <div class="plot m-plot" data-b="cumulative"></div>
         <hr>
-        <div class="chead"><h2>Daily range</h2><div class="legend"><span class="k">Low<i class="m-ramp"></i>High generation</span><span class="dim" data-b="rangeNote"></span></div></div>
+        <div class="chead"><h2>Daily range</h2><div class="legend"><span class="k">Low<i class="m-ramp"></i>High generation</span></div></div>
         <div class="plot m-plot" data-b="range"></div>
       </section>
     </div>`);
@@ -360,7 +360,6 @@ export function mountMonth(store: Store, data: MonthData): MonthView {
     const previousName = model.previous ? monthName(model.previous.month) : "";
     bound(el, "avgName").textContent = `${monthName(month)} average`;
     bound(el, "prevName").textContent = `${previousName} average`;
-    bound(el, "rangeNote").textContent = "One dot per finished day.";
     const previous = model.previous;
     if (model.forecast && previous && previous.total > 0) {
       const change = Math.round((Math.abs(model.forecast.expected - previous.total) / previous.total) * 100);

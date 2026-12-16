@@ -126,7 +126,7 @@ export function mountYear(store: Store, data: YearData): YearView {
         <div class="chead"><h2>Average per day</h2></div>
         <div class="plot m-plot" data-b="perday"></div>
         <hr>
-        <div class="chead"><h2>Daily range</h2><div class="legend"><span class="k">Low<i class="m-ramp"></i>High generation</span><span class="dim" data-b="rangeNote"></span></div></div>
+        <div class="chead"><h2>Daily range</h2><div class="legend"><span class="k">Low<i class="m-ramp"></i>High generation</span></div></div>
         <div class="plot m-plot" data-b="range"></div>
       </section>
     </div>`);
@@ -335,7 +335,6 @@ export function mountYear(store: Store, data: YearData): YearView {
 
     const fullMonths = model.months.filter((entry) => entry.state === "full");
     bound(el, "avgLegend").textContent = fullMonths.length ? `Average full month · ${Math.round(fullMonths.reduce((sum, entry) => sum + entry.total, 0) / fullMonths.length)}` : "Average full month";
-    bound(el, "rangeNote").textContent = `One dot per day across ${model.completed} days.`;
     paintCharts();
   }
 
