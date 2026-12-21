@@ -338,6 +338,11 @@ hr { height: 1px; border: 0; background: var(--line); }
 /* ---- hero ------------------------------------------------------------- */
 
 .hero { display: flex; flex-direction: column; gap: 1.25rem; padding: clamp(1.1rem, 1.8vw, 1.5rem); }
+.hero-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem 0.75rem; }
+/* The header carries the sun times on a wide screen; below that they sit here. */
+.hero-sun { display: none; align-items: center; gap: 0.75rem; color: var(--t2); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+.hero-sun .sunmark { gap: 0.3rem; }
+@media (max-width: 1399px) { .hero-sun:not([hidden]) { display: inline-flex; } }
 .chip {
   display: inline-flex;
   align-items: center;
@@ -1260,10 +1265,6 @@ a.iconbtn { text-decoration: none; }
 .gpeak, .uvbar i, .tempbar i { transition: left 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .bar i, .col i { transition: width 0.7s cubic-bezier(0.2, 0.8, 0.2, 1), height 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .ringfill { transition: stroke-dasharray 0.8s cubic-bezier(0.2, 0.8, 0.2, 1); }
-@keyframes chart-grow { from { transform: scaleY(0.82); opacity: 0.55; } to { transform: none; opacity: 1; } }
-@keyframes dot-pulse { from { r: 9; opacity: 0.4; } }
-.grow .g-area, .grow .g-line, .grow .ghosted-line { transform-box: fill-box; transform-origin: 50% 100%; animation: chart-grow 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }
-.grow .g-dot { animation: dot-pulse 0.7s ease-out; }
 
 /* Savings and Meter readings are separate pages over one model. */
 .sv[data-page="savings"] .sv-b { display: none; }
@@ -1271,7 +1272,10 @@ a.iconbtn { text-decoration: none; }
 @media (max-width: 1099px) {
   .sv-meter, .sv-past { height: auto; max-height: none; overflow: visible; }
   .sv-meter .sv-scroll { max-height: 22rem; min-height: 0; overflow-y: auto; }
-  .sv-past .sv-scroll { max-height: 18rem; min-height: 0; overflow-y: auto; }
+  /* The cycles run down the page: a box of its own would cut the last row in half. */
+  .sv-past .sv-scroll { max-height: none; min-height: 0; overflow: visible; }
+  /* Buttons that sit together share one width: side by side when there is room, stacked and full width when there is not. */
+  .sv-btns .sv-btn { flex: 1 1 14rem; }
 }
 
 /* Bars take their time so a rise or fall in output can be seen, with a sweep that shows the direction. */

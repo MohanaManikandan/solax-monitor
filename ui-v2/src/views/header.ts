@@ -87,6 +87,20 @@ function brandMark(): string {
 </svg>`;
 }
 
+/** Today's sunrise and sunset as clock times, or null when neither the server nor Settings can say. */
+export function sunOf(store: Store, settings: SettingsStore): { rise: string; set: string } | null {
+  let rises = store.now?.sunrise_at ?? null;
+  let sets = store.now?.sunset_at ?? null;
+  // A server that sends no sun times leaves them to the coordinates from Settings.
+  if ((rises === null || sets === null) && settings.app.lat !== null && settings.app.lon !== null) {
+    const computed = sunTimes(store.today, settings.app.lat, settings.app.lon);
+    rises = computed.rise;
+    sets = computed.set;
+  }
+  if (rises === null || sets === null) return null;
+  return { rise: clock(rises, store.cfg.timezone), set: clock(sets, store.cfg.timezone) };
+}
+
 export function mountHeader(
   store: Store,
   settings: SettingsStore,
@@ -180,20 +194,11 @@ export function mountHeader(
       }
     },
     update() {
-      const now = store.now;
-      let rises = now?.sunrise_at ?? null;
-      let sets = now?.sunset_at ?? null;
-      // A server that sends no sun times leaves them to the coordinates from Settings.
-      if ((!rises || !sets) && settings.app.lat !== null && settings.app.lon !== null) {
-        const computed = sunTimes(store.today, settings.app.lat, settings.app.lon);
-        rises = computed.rise;
-        sets = computed.set;
-      }
-      const hasSun = Boolean(rises && sets);
-      sun.hidden = !hasSun;
-      if (hasSun) {
-        rise.textContent = clock(rises as number, store.cfg.timezone);
-        set.textContent = clock(sets as number, store.cfg.timezone);
+      const sunToday = sunOf(store, settings);
+      sun.hidden = !sunToday;
+      if (sunToday) {
+        rise.textContent = sunToday.rise;
+        set.textContent = sunToday.set;
         rise.dateTime = rise.textContent;
         set.dateTime = set.textContent;
       }

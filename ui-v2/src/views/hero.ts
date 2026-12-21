@@ -2,7 +2,9 @@ import type { Projection } from "../api/bindings";
 import { bytes, clamp, num, unitLabel } from "../format";
 import { bound, html } from "../lib/dom";
 import { icon } from "../lib/icons";
+import type { SettingsStore } from "../settings/store";
 import { valueOf, type Store } from "../store";
+import { sunOf } from "./header";
 
 /** The words under the meter: the countdown to the grid, then how close the output is to the limit. */
 export function meterCaption(watts: number, limitWatts: number, countdownSeconds: number | null): string {
@@ -37,13 +39,17 @@ export function paceText(projection: Projection, decimals: number, unit: string)
   }
 }
 
-export function mountHero(store: Store): { el: HTMLElement; update(): void } {
+export function mountHero(store: Store, settings: SettingsStore): { el: HTMLElement; update(): void } {
   const cfg = store.cfg;
   const el = html(`
     <section class="card hero loading" aria-label="Producing now">
       <div class="hero-top">
         <span class="chip" data-b="chip" data-kind="ok" tabindex="0" title="Healthy means the inverter reports no fault or warning codes.">
           <span data-b="chipIcon">${icon("check", 14, 2.6)}</span><span data-b="chipText">Waiting for the inverter</span>
+        </span>
+        <span class="hero-sun" data-b="sun" hidden>
+          <span class="sunmark rise" title="Sunrise">${icon("sunrise", 16)}<time data-b="rise"></time></span>
+          <span class="sunmark set" title="Sunset">${icon("sunset", 16)}<time data-b="set"></time></span>
         </span>
       </div>
       <div class="hero-number"><span class="big" data-b="value">–</span><span class="unit">${unitLabel(cfg.hero.unit)}</span></div>
@@ -67,6 +73,9 @@ export function mountHero(store: Store): { el: HTMLElement; update(): void } {
   const chip = bound(el, "chip");
   const chipIcon = bound(el, "chipIcon");
   const chipText = bound(el, "chipText");
+  const sun = bound(el, "sun");
+  const rise = bound<HTMLTimeElement>(el, "rise");
+  const set = bound<HTMLTimeElement>(el, "set");
   const value = bound(el, "value");
   const fill = bound(el, "fill");
   const track = bound(el, "track");
@@ -81,6 +90,17 @@ export function mountHero(store: Store): { el: HTMLElement; update(): void } {
   return {
     el,
     update() {
+      // On a phone or tablet the header has no room for the sun times, so they sit beside the status here.
+      // They do not wait for the first reading: the server's times or the coordinates in Settings are enough.
+      const today = sunOf(store, settings);
+      sun.hidden = !today;
+      if (today) {
+        rise.textContent = today.rise;
+        set.textContent = today.set;
+        rise.dateTime = today.rise;
+        set.dateTime = today.set;
+      }
+
       const now = store.now;
       const reading = now?.reading;
       if (!now || !reading) return;

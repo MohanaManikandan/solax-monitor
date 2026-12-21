@@ -1,5 +1,6 @@
 import { clamp, clock, num, unitLabel } from "../format";
 import { hourTicks } from "./axis";
+import { Labels, dot, textBox, textWidth } from "./labels";
 import type { Frame } from "./power";
 import { niceStep, pathOf, runs, thin, ticks } from "./scale";
 
@@ -106,7 +107,7 @@ export function renderCompanion(input: CompanionInput): CompanionView {
   parts.push(`<g clip-path="url(#${clipId})">${lines.join("")}</g>`);
 
   // The latest value of each line, named "Now" at its own point like the power chart.
-  const placed: Array<{ x0: number; x1: number; y: number }> = [];
+  const labels = new Labels();
   if (input.live) {
     const ends = latest.filter((end): end is NonNullable<typeof end> => end !== null && end.ts >= tMin && end.ts <= tMax).sort((a, b) => y(a.value) - y(b.value));
     if (ends.length) parts.push(`<path d="M${x(ends[0].ts).toFixed(1)} ${top}V${bottom}" class="g-now" fill="none" stroke-width="${k}" stroke-dasharray="${2 * k} ${3 * k}"/>`);
@@ -120,9 +121,8 @@ export function renderCompanion(input: CompanionInput): CompanionView {
       const flip = dotX + text.length * 6.8 * k + 14 * k > right;
       const labelY = Math.max(flip ? dotY - 10 * k : dotY + 4 * k, floor + 16 * k, top + 10 * k);
       floor = labelY;
-      const wide = text.length * 6.8 * k;
       const lx = dotX + (flip ? -12 : 12) * k;
-      placed.push({ x0: flip ? lx - wide : lx, x1: flip ? lx : lx + wide, y: labelY });
+      labels.avoid(textBox({ x: lx, y: labelY, anchor: flip ? "end" : "start" }, text, font, true), dot(dotX, dotY, 6 * k));
       parts.push(`<text x="${lx.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="${flip ? "end" : "start"}" font-size="${font}" font-weight="600" fill="${end.series.colour}" class="halo">${text}</text>`);
     }
     if (trimmed && !narrow) parts.push(`<text x="${left.toFixed(1)}" y="${(top - 6 * k).toFixed(1)}" font-size="${font * 0.92}" class="tx3">Axis shows the usual range</text>`);
@@ -138,19 +138,19 @@ export function renderCompanion(input: CompanionInput): CompanionView {
     }
     return best && best.value <= high && best.value >= low ? { series, ...best } : null;
   }).filter((entry): entry is NonNullable<typeof entry> => entry !== null).sort((a, b) => b.value - a.value);
+  // Every peak dot is reserved first, so no label lands on another line's dot.
+  for (const peak of peaks) labels.avoid(dot(x(peak.ts), y(peak.value), 4 * k));
   for (const peak of peaks) {
     const px = x(peak.ts);
     const py = y(peak.value);
     const text = `${num(peak.value, peak.series.decimals)} ${unitLabel(peak.series.unit)} · ${clock(peak.ts, input.timezone)}`.replace("  ", " ");
-    const wide = text.length * 6.6 * k;
-    const x0 = clamp(px - wide / 2, left, right - wide);
-    let ty = py - 10 * k;
-    const clash = (yy: number) => placed.some((box) => Math.abs(box.y - yy) < 14 * k && x0 < box.x1 && x0 + wide > box.x0);
-    if (ty < top + 6 * k || clash(ty)) ty = py + 18 * k;
-    if (clash(ty)) ty = py - 26 * k;
-    placed.push({ x0, x1: x0 + wide, y: ty });
+    // Above the peak, then below it, then further out, sliding sideways to stay inside the plot. The dot stays when the words have no room.
+    const wide = textWidth(text, font, true);
+    const cx = clamp(px, left + wide / 2, right - wide / 2);
+    const spots = [-10, 18, -26, 34].flatMap((dy) => [{ x: cx, y: py + dy * k }, { x: clamp(px + wide * 0.6, left + wide / 2, right - wide / 2), y: py + dy * k }, { x: clamp(px - wide * 0.6, left + wide / 2, right - wide / 2), y: py + dy * k }]);
+    const named = labels.place(spots, text, font, { bold: true, bounds: { x0: left, x1: right, y0: top, y1: bottom + 4 * k } });
     parts.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${3.8 * k}" fill="${peak.series.colour}" class="g-dotring" stroke-width="${1.8 * k}"/>`);
-    parts.push(`<text x="${(x0 + wide / 2).toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="middle" font-size="${font}" font-weight="600" fill="${peak.series.colour}" class="halo">${text}</text>`);
+    if (named) parts.push(`<text x="${named.x.toFixed(1)}" y="${named.y.toFixed(1)}" text-anchor="middle" font-size="${font}" font-weight="600" fill="${peak.series.colour}" class="halo">${text}</text>`);
   }
 
   for (const tick of hourTicks(input.dayFrom, tMin, tMax, right - left, k, input.timezone)) {

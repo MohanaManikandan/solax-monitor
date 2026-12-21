@@ -1,4 +1,5 @@
 import { dayLabel, esc } from "../format";
+import { Labels, lineBoxes } from "./labels";
 import type { Event, EnergySplit, PrPoint, Tone } from "../health/model";
 import { dayMonthShort } from "../health/model";
 
@@ -55,7 +56,6 @@ export function renderPerformance(input: PrInput): string {
     const bandTop = y(band[1]);
     const bandHeight = y(band[0]) - bandTop;
     parts.push(`<rect x="${f(left)}" y="${f(bandTop)}" width="${f(right - left)}" height="${f(bandHeight)}" class="g-ok" opacity=".08"/>`);
-    parts.push(`<text x="${f(left + 6 * k)}" y="${f(bandTop + 13 * k)}" font-size="${f(font)}" class="tx3">${narrow ? "Typical" : "Normal range"} ${Math.round(band[0] * 100)}–${Math.round(band[1] * 100)}%</text>`);
   }
 
   // Runs of consecutive days with a ratio; a day without one breaks the line.
@@ -68,6 +68,18 @@ export function renderPerformance(input: PrInput): string {
     } else current.push([x(index), y(point.pr)]);
   });
   if (current.length) runs.push(current);
+  // Notes sit clear of the line: the typical range names itself at its top or its foot, the event on whichever side has room.
+  const labels = new Labels();
+  const bounds = { x0: left, x1: right, y0: 0, y1: bottom };
+  for (const run of runs) if (run.length > 1) labels.avoid(...lineBoxes(run, 3 * k));
+  for (const [px, py] of runs.flat()) labels.avoid({ x0: px - 6 * k, x1: px + 6 * k, y0: py - 6 * k, y1: py + 6 * k });
+  if (band) {
+    const text = `${narrow ? "Typical" : "Normal range"} ${Math.round(band[0] * 100)}–${Math.round(band[1] * 100)}%`;
+    const bandTop = y(band[1]);
+    const bandFoot = y(band[0]);
+    const spot = labels.place([{ x: left + 6 * k, y: bandTop + 13 * k, anchor: "start" }, { x: left + 6 * k, y: bandFoot - 6 * k, anchor: "start" }, { x: right - 6 * k, y: bandTop + 13 * k, anchor: "end" }, { x: right - 6 * k, y: bandFoot - 6 * k, anchor: "end" }], text, font, { bounds });
+    if (spot) parts.push(`<text x="${f(spot.x)}" y="${f(spot.y)}" font-size="${f(font)}" text-anchor="${spot.anchor}" class="tx3">${text}</text>`);
+  }
   for (const run of runs) {
     const line = run.map(([px, py], index) => `${index ? "L" : "M"}${f(px)} ${f(py)}`).join(" ");
     if (run.length > 1) parts.push(`<path d="${line} L${f(run[run.length - 1][0])} ${f(bottom)} L${f(run[0][0])} ${f(bottom)} Z" class="g-pr-area" opacity=".24"/>`);
@@ -80,7 +92,10 @@ export function renderPerformance(input: PrInput): string {
       const label = `${event.kind === "rain" ? "Rain" : "Cleaned"} · ${dayMonthShort(event.date)}`;
       const flip = at > right - 90 * k;
       parts.push(`<path d="M${f(at)} ${f(top)}V${f(bottom)}" fill="none" class="g-event" stroke-width="${f(k)}" stroke-dasharray="${f(3 * k)} ${f(3 * k)}"/>`);
-      parts.push(`<text x="${f(at + (flip ? -6 : 6) * k)}" y="${f(top + 10 * k)}" font-size="${f(font)}" text-anchor="${flip ? "end" : "start"}" class="txe">${esc(label)}</text>`);
+      const near = { x: at + (flip ? -6 : 6) * k, anchor: flip ? ("end" as const) : ("start" as const) };
+      const far = { x: at + (flip ? 6 : -6) * k, anchor: flip ? ("start" as const) : ("end" as const) };
+      const spot = labels.place([10, 24, 38].flatMap((dy) => [{ ...near, y: top + dy * k }, { ...far, y: top + dy * k }]), label, font, { bounds });
+      if (spot) parts.push(`<text x="${f(spot.x)}" y="${f(spot.y)}" font-size="${f(font)}" text-anchor="${spot.anchor}" class="txe">${esc(label)}</text>`);
     }
   }
   for (const run of runs) {

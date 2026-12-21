@@ -281,7 +281,7 @@ export function createSnapshotCapturer(ctx: CaptureContext): SnapshotCapturer {
     stageEl.style.cssText = `width:${SNAPSHOT_WIDTH}px;min-width:${SNAPSHOT_WIDTH}px;max-width:${SNAPSHOT_WIDTH}px;padding:2.16rem;box-sizing:border-box;`;
 
     header = mountHeader(ctx.store, ctx.settings);
-    hero = mountHero(ctx.store);
+    hero = mountHero(ctx.store, ctx.settings);
     chart = mountChartCard(ctx.store);
     lifetime = mountLifetime(ctx.store, ctx.settings, ctx.lifetimeSavings);
     panels = mountPanels(ctx.store);

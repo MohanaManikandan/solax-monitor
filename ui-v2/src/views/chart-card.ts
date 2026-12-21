@@ -5,6 +5,7 @@ import { gapThreshold, nearest } from "../charts/scale";
 import { capitalise, clock, dayLabel, esc, num, unitLabel } from "../format";
 import { bound, html, recall, remember, remPixels } from "../lib/dom";
 import { icon } from "../lib/icons";
+import { patchSvg } from "../lib/patch-svg";
 import { addDays } from "../periods";
 import type { Store } from "../store";
 
@@ -163,7 +164,7 @@ export function mountChartCard(store: Store): { el: HTMLElement; update(): void 
   let cursors: SVGPathElement[] = [];
   let tipIndex = -2;
   const paintCursor = () => {
-    if (!cursors.length || !cursors[0].isConnected) cursors = [...el.querySelectorAll<SVGPathElement>("[data-cursor]")];
+    if (!cursors.length || cursors.some((path) => !path.isConnected)) cursors = [...el.querySelectorAll<SVGPathElement>("[data-cursor]")];
     const day = store.day;
     if (hoverAt === null || !frame || !day) {
       for (const path of cursors) path.setAttribute("visibility", "hidden");
@@ -237,7 +238,6 @@ export function mountChartCard(store: Store): { el: HTMLElement; update(): void 
     });
   }
 
-  let lastSig = "";
   function update(): void {
     const day = store.day;
     const isToday = store.isToday();
@@ -300,11 +300,8 @@ export function mountChartCard(store: Store): { el: HTMLElement; update(): void 
       dayName,
     });
     frame = view1.frame;
-    power.innerHTML = view1.svg;
-    const sig = `${day.date}:${day.count}`;
-    const grew = sig !== lastSig && lastSig.startsWith(day.date + ":");
-    lastSig = sig;
-    if (grew) for (const box of [power, comp]) { box.classList.remove("grow"); void box.offsetWidth; box.classList.add("grow"); }
+    // A new reading changes the lines and labels in place; the rest of the chart stays as it is.
+    patchSvg(power, view1.svg);
 
     const flags: string[] = [];
     if (stretches.at_limit.length) flags.push(`<span class="k"><i class="sw limit"></i>At the inverter's limit</span>`);
@@ -315,7 +312,7 @@ export function mountChartCard(store: Store): { el: HTMLElement; update(): void 
     const group = groups.find((entry) => entry.name === tab);
     if (group) {
       const series = seriesFor(group.metrics, day);
-      comp.innerHTML = renderCompanion({ width, k, frame: view1.frame, ts: day.ts, gapSeconds: gap, dayFrom: day.from, timezone: cfg.timezone, series, title: capitalise(group.name), live: isToday }).svg;
+      patchSvg(comp, renderCompanion({ width, k, frame: view1.frame, ts: day.ts, gapSeconds: gap, dayFrom: day.from, timezone: cfg.timezone, series, title: capitalise(group.name), live: isToday }).svg);
     }
 
     if (store.dayError) note.textContent = store.dayError;

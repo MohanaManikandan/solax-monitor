@@ -2,6 +2,7 @@ import { esc } from "../format";
 import { dayMonth, monthName, monthShort } from "../month/calendar";
 import type { YearModel } from "../year/model";
 import { barPath, axisMax, fitAxis, rampAt, svgOpen, type Stops } from "./month";
+import { Labels, dot, hLine, ladder, lineBoxes, textBox } from "./labels";
 import { ticks } from "./scale";
 
 const f = (value: number) => value.toFixed(1);
@@ -75,6 +76,14 @@ export function renderMonthly(input: MonthlyInput): string {
     out.push(`<text class="tx3" x="${f(box.left - 10 * k)}" y="${f(y(tick) + 4 * k)}" text-anchor="end" font-size="${f(11 * k)}">${tick === ymax && !narrow ? `${tick} ${esc(input.unit)}` : tick}</text>`);
   }
 
+  const full = model.months.filter((entry) => entry.state === "full");
+  const average = full.length >= 1 ? full.reduce((sum, entry) => sum + entry.total, 0) / full.length : null;
+  // Labels stay off the average line: they rise above it when a bar ends close to it.
+  const labels = new Labels();
+  const bounds = { x0: 0, x1: width, y0: 0, y1: base };
+  if (average !== null) labels.avoid(hLine(y(average), box.left, box.left + box.plotWidth, 2 * k));
+  if (model.firstDate && firstWithReadings(model) > 0) labels.avoid(textBox({ x: box.left + 8 * k, y: padTop - 26 * k + 14 * k, anchor: "start" }, `${narrow ? "No data before" : "No readings before"} ${dayMonth(model.firstDate)}`, 12 * k));
+
   const bestIndex = model.bestMonth ? model.months.findIndex((entry) => entry.month === model.bestMonth?.month) : -1;
   const firstIndex = firstWithReadings(model);
 
@@ -100,19 +109,22 @@ export function renderMonthly(input: MonthlyInput): string {
     }
     parts.push(`<path d="${barPath(barX, barTop, barW, base - barTop, 6 * k)}" style="fill:var(--solar)"/>`);
     if (current && !narrow && barW > 44 * k && base - barTop > 30 * k) {
-      parts.push(`<text x="${f(middle)}" y="${f(barTop + 20 * k)}" text-anchor="middle" font-size="${f(12 * k)}" font-weight="600" fill="#14100A">${entry.total.toFixed(1)}</text>`);
+      // Inside the bar, below the average line when the line would cross it.
+      const inside = labels.place([{ x: middle, y: barTop + 20 * k }, { x: middle, y: barTop + 36 * k }], entry.total.toFixed(1), 12 * k, { bold: true, bounds: { x0: 0, x1: width, y0: barTop, y1: base } });
+      if (inside) parts.push(`<text x="${f(inside.x)}" y="${f(inside.y)}" text-anchor="middle" font-size="${f(12 * k)}" font-weight="600" fill="#14100A">${entry.total.toFixed(1)}</text>`);
     }
-    parts.push(`<text class="${strong ? "tx1" : "tx2"}" x="${f(middle)}" y="${f(outerTop - 6 * k)}" text-anchor="middle" font-size="${f((narrow ? 10 : 12) * k)}" font-weight="${strong ? 600 : 400}">${esc(label)}</text>`);
+    const valueSize = (narrow ? 10 : 12) * k;
+    const value = labels.place(ladder({ x: middle, y: outerTop - 6 * k }, 12 * k, 3), label, valueSize, { bold: strong, bounds });
+    if (value) parts.push(`<text class="${strong ? "tx1" : "tx2"}" x="${f(value.x)}" y="${f(value.y)}" text-anchor="middle" font-size="${f(valueSize)}" font-weight="${strong ? 600 : 400}">${esc(label)}</text>`);
     if (!narrow) {
       const tag = index === bestIndex ? (model.isCurrent ? "Best so far" : "Best month") : current && entry.projected !== null ? "Projected" : index === firstIndex && entry.state === "partial" && model.firstDate ? `from ${dayMonth(model.firstDate)}` : "";
-      if (tag) parts.push(`<text class="${current ? "tx2" : "txs"}" x="${f(middle)}" y="${f(outerTop - 22 * k)}" text-anchor="middle" font-size="${f(11 * k)}" font-weight="600">${esc(tag)}</text>`);
+      const named = tag ? labels.place(ladder({ x: middle, y: value ? value.y - 16 * k : outerTop - 6 * k }, 12 * k, 3), tag, 11 * k, { bold: true, bounds }) : null;
+      if (tag && named) parts.push(`<text class="${current ? "tx2" : "txs"}" x="${f(named.x)}" y="${f(named.y)}" text-anchor="middle" font-size="${f(11 * k)}" font-weight="600">${esc(tag)}</text>`);
     }
     out.push(`<g class="y-col" data-month="${entry.month}" tabindex="0" role="link" aria-label="${esc(name)}, ${entry.total.toFixed(1)} ${esc(input.unit)}"><title>${esc(name)}: ${entry.total.toFixed(1)} ${esc(input.unit)}${current && entry.projected !== null ? `, heading for about ${Math.round(entry.projected)}` : ""}</title><rect x="${f(x0)}" y="${f(padTop - 24 * k)}" width="${f(box.col)}" height="${f(plotHeight + 24 * k)}" fill="transparent"/>${parts.join("")}</g>`);
   });
 
-  const full = model.months.filter((entry) => entry.state === "full");
-  if (full.length >= 1) {
-    const average = full.reduce((sum, entry) => sum + entry.total, 0) / full.length;
+  if (average !== null) {
     out.push(`<line class="g-avg" x1="${f(box.left)}" x2="${f(box.left + box.plotWidth)}" y1="${f(y(average))}" y2="${f(y(average))}" stroke-width="${f(1.5 * k)}" stroke-dasharray="${f(5 * k)} ${f(4 * k)}"/>`);
     const text = `Avg month ${Math.round(average)}`;
     if (!narrow) out.push(`<text class="tx1" x="${f(box.left + box.plotWidth + 10 * k)}" y="${f(y(average) + 4 * k)}" font-size="${f(12 * k)}" font-weight="600">${text}</text>`);
@@ -172,17 +184,38 @@ export function renderPerDay(input: PerDayInput): string {
     out.push(`<path d="${line}" fill="none" style="stroke:var(--solar)" stroke-width="${f(2.4 * k)}" stroke-linejoin="round" stroke-linecap="round"/>`);
   }
   const topAverage = values.length ? Math.max(...values) : 0;
+  // Values go above their point, or below it when the line rises into the space above; the current month is named first.
+  const labels = new Labels();
+  const bounds = { x0: 0, x1: width, y0: 0, y1: base };
+  labels.avoid(textBox({ x: box.left, y: 12 * k, anchor: "start" }, `${input.unit}/day`, 11 * k));
+  if (avg !== null) labels.avoid(hLine(y(avg), box.left, box.left + box.plotWidth, 2 * k));
+  if (points.length >= 2) labels.avoid(...lineBoxes(points.map((entry) => [centre(box, entry.index), y(entry.average as number)] as const), 3 * k));
+  for (const entry of points) labels.avoid(dot(centre(box, entry.index), y(entry.average as number), 6 * k));
+  const labelOrder = [...points.keys()].sort((a, b) => Number(points[b].state === "current" || points[b].average === topAverage) - Number(points[a].state === "current" || points[a].average === topAverage));
+  const named = new Map<number, { x: number; y: number; anchor: "start" | "middle" | "end"; text: string }>();
+  for (const order of labelOrder) {
+    const entry = points[order];
+    const px = centre(box, entry.index);
+    const py = y(entry.average as number);
+    const current = entry.state === "current";
+    const strong = current || entry.average === topAverage;
+    if (narrow && !strong) continue;
+    const last = order === points.length - 1;
+    const text = current ? `${(entry.average as number).toFixed(1)} so far` : (entry.average as number).toFixed(1);
+    const anchor = narrow && last ? ("end" as const) : ("middle" as const);
+    const x0 = anchor === "end" ? px + 8 * k : px;
+    const spot = labels.place([{ x: x0, y: py - 13 * k, anchor }, { x: x0, y: py + 22 * k, anchor }], text, 12 * k, { bold: strong, bounds });
+    if (spot) named.set(order, { x: spot.x, y: spot.y, anchor, text });
+  }
   points.forEach((entry, order) => {
     const px = centre(box, entry.index);
     const py = y(entry.average as number);
     const current = entry.state === "current";
     out.push(`<circle cx="${f(px)}" cy="${f(py)}" r="${f((narrow ? 4.5 : 5) * k)}" style="fill:${current ? "var(--s1)" : "var(--solar)"};stroke:${current ? "var(--solar)" : "var(--s1)"}" stroke-width="${f(2.5 * k)}"><title>${esc(monthName(entry.month))}: ${(entry.average as number).toFixed(1)} ${esc(input.unit)} per day</title></circle>`);
     const strong = current || entry.average === topAverage;
-    if (!narrow || strong) {
-      const last = order === points.length - 1;
-      const text = current ? `${(entry.average as number).toFixed(1)}${narrow ? "" : " so far"}` : (entry.average as number).toFixed(1);
-      const anchor = narrow && last ? "end" : "middle";
-      out.push(`<text class="${strong ? "tx1" : "tx2"}" x="${f(anchor === "end" ? px + 8 * k : px)}" y="${f(py - 13 * k)}" text-anchor="${anchor}" font-size="${f(12 * k)}" font-weight="${strong ? 600 : 400}">${text}${narrow && current ? " so far" : ""}</text>`);
+    const spot = named.get(order);
+    if (spot) {
+      out.push(`<text class="${strong ? "tx1" : "tx2"}" x="${f(spot.x)}" y="${f(spot.y)}" text-anchor="${spot.anchor}" font-size="${f(12 * k)}" font-weight="${strong ? 600 : 400}">${spot.text}</text>`);
     }
   });
   model.months.forEach((entry, index) => {
