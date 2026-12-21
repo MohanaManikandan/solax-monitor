@@ -1,6 +1,7 @@
 import { clamp, dayLabel, esc } from "../format";
 import { dayMonth, monthName, monthShort } from "../month/calendar";
 import { cumulative, type Cell, type MonthModel } from "../month/model";
+import { Labels, hLine, ladder, textBox } from "./labels";
 import { niceStep, ticks } from "./scale";
 
 /** The four colours the generation ramp runs through, from the page's own tokens. */
@@ -110,13 +111,15 @@ export function renderDaily(input: DailyInput): string {
   const out: string[] = [svgOpen(width, height, `Energy generated each day of ${monthName(model.month)}`)];
 
   // The days to come, on a panel of their own.
+  let projectedNote = "";
   const firstFuture = cells.findIndex((cell) => cell.state === "future");
   if (model.isCurrent && model.average !== null && firstFuture >= 0) {
     const x0 = left + firstFuture * column;
     out.push(`<path class="g-panel" d="M${f(x0)} ${f(base)}V${f(8 * k)}H${f(left + plotWidth - 8 * k)}Q${f(left + plotWidth)} ${f(8 * k)} ${f(left + plotWidth)} ${f(16 * k)}V${f(base)}Z"/>`);
     out.push(`<line class="g-panelline" x1="${f(x0)}" x2="${f(x0)}" y1="${f(8 * k)}" y2="${f(base)}" stroke-width="1" stroke-dasharray="${f(3 * k)} ${f(3 * k)}"/>`);
     const wide = left + plotWidth - x0 > 250 * k;
-    out.push(`<text class="tx3" x="${f(x0 + 8 * k)}" y="${f(22 * k)}" font-size="${f(12 * k)}">${wide ? `Projected · if the ${model.average.toFixed(1)} ${esc(input.unit)}/day average holds` : "Projected"}</text>`);
+    projectedNote = wide ? `Projected · if the ${model.average.toFixed(1)} ${input.unit}/day average holds` : "Projected";
+    out.push(`<text class="tx3" x="${f(x0 + 8 * k)}" y="${f(22 * k)}" font-size="${f(12 * k)}">${esc(projectedNote)}</text>`);
   }
 
   for (const tick of ticks(0, ymax, step)) {
@@ -126,6 +129,20 @@ export function renderDaily(input: DailyInput): string {
 
   const best = model.completed >= 3 && model.best && model.lowest && model.best.date !== model.lowest.date ? model.best : null;
   const lowest = best ? model.lowest : null;
+
+  // The averages: this month's, and the one before it for comparison.
+  const lines: Array<{ value: number; text: string; cls: string; dash: string; bold: boolean }> = [];
+  if (model.average !== null && model.completed >= 2) {
+    lines.push({ value: model.average, text: `${monthShort(model.month)} avg ${model.average.toFixed(1)}`, cls: "g-avg", dash: `${f(5 * k)} ${f(4 * k)}`, bold: true });
+  }
+  if (previousAverage !== null && model.previous) {
+    lines.push({ value: previousAverage, text: `${monthShort(model.previous.month)} avg ${previousAverage.toFixed(1)}`, cls: "g-prev", dash: `${f(1.5 * k)} ${f(3 * k)}`, bold: false });
+  }
+  // What the bar labels must stay off: the average lines, and the note on the panel of days to come.
+  const labels = new Labels();
+  const bounds = { x0: 0, x1: width, y0: 0, y1: base };
+  for (const line of lines) labels.avoid(hLine(y(line.value), left, left + plotWidth, 2 * k));
+  if (projectedNote) labels.avoid(textBox({ x: left + firstFuture * column + 8 * k, y: 22 * k, anchor: "start" }, projectedNote, 12 * k));
 
   cells.forEach((cell, index) => {
     const x = left + index * column + (column - barWidth) / 2;
@@ -148,37 +165,36 @@ export function renderDaily(input: DailyInput): string {
       out.push(`<path class="g-proj" d="${barPath(x, topExpected, barWidth, y(cell.kwh) - topExpected, 3 * k)}" fill="none" stroke-width="${f(1.25 * k)}" stroke-dasharray="${f(3 * k)} ${f(3 * k)}"/>`);
     }
     const lift = cell.state === "today" && model.forecast ? y(model.forecast.todayExpected) : y(cell.kwh);
-    if (showValues) {
-      out.push(`<text class="${isLowest ? "txh" : "tx2"}" x="${f(centre)}" y="${f(lift - 5 * k)}" text-anchor="middle" font-size="${f(font)}"${isBest || isLowest ? ' font-weight="600"' : ""}>${cell.kwh.toFixed(input.decimals)}</text>`);
+    // Each label rises off an average line it would sit on, and goes unwritten when there is nowhere clear.
+    const valueText = cell.kwh.toFixed(input.decimals);
+    const value = showValues ? labels.place(ladder({ x: centre, y: lift - 5 * k }, 12 * k, 3), valueText, font, { bold: isBest || isLowest, bounds }) : null;
+    if (value) {
+      out.push(`<text class="${isLowest ? "txh" : "tx2"}" x="${f(value.x)}" y="${f(value.y)}" text-anchor="middle" font-size="${f(font)}"${isBest || isLowest ? ' font-weight="600"' : ""}>${valueText}</text>`);
     }
     if (isBest || isLowest) {
-      const tagY = lift - (showValues ? 19 : 5) * k;
       const half = 14 * k;
       const tagX = clamp(centre, left + half, left + plotWidth - half);
-      out.push(`<text class="${isLowest ? "txh" : "txs"}" x="${f(tagX)}" y="${f(tagY)}" text-anchor="middle" font-size="${f(font)}" font-weight="600">${isLowest ? "Low" : "Best"}</text>`);
+      const tagText = isLowest ? "Low" : "Best";
+      const tag = labels.place(ladder({ x: tagX, y: value ? value.y - 14 * k : lift - 5 * k }, 12 * k, 4), tagText, font, { bold: true, bounds });
+      if (tag) out.push(`<text class="${isLowest ? "txh" : "txs"}" x="${f(tag.x)}" y="${f(tag.y)}" text-anchor="middle" font-size="${f(font)}" font-weight="600">${tagText}</text>`);
     }
     out.push("</g>");
   });
 
-  // The averages: this month's, and the one before it for comparison.
-  const lines: Array<{ value: number; text: string; cls: string; dash: string; bold: boolean }> = [];
-  if (model.average !== null && model.completed >= 2) {
-    lines.push({ value: model.average, text: `${monthShort(model.month)} avg ${model.average.toFixed(1)}`, cls: "g-avg", dash: `${f(5 * k)} ${f(4 * k)}`, bold: true });
-  }
-  if (previousAverage !== null && model.previous) {
-    lines.push({ value: previousAverage, text: `${monthShort(model.previous.month)} avg ${previousAverage.toFixed(1)}`, cls: "g-prev", dash: `${f(1.5 * k)} ${f(3 * k)}`, bold: false });
-  }
   const labelYs = spread(lines.map((line) => y(line.value) + 4 * k), 15 * k);
   lines.forEach((line, index) => {
     out.push(`<line class="${line.cls}" x1="${f(left)}" x2="${f(left + plotWidth)}" y1="${f(y(line.value))}" y2="${f(y(line.value))}" stroke-width="${f(1.5 * k)}" stroke-dasharray="${line.dash}"/>`);
     if (!narrow) {
       out.push(`<text class="${line.bold ? "tx1" : "tx3"}" x="${f(left + plotWidth + 10 * k)}" y="${f(labelYs[index])}" font-size="${f(12 * k)}"${line.bold ? ' font-weight="600"' : ""}>${esc(line.text)}</text>`);
     } else if (model.isCurrent) {
-      out.push(`<text class="tx2 halo" x="${f(left + plotWidth - 2 * k)}" y="${f(labelYs[index] - 9 * k)}" text-anchor="end" font-size="${f(font)}">${esc(line.text)}</text>`);
+      const at = { x: left + plotWidth - 2 * k, anchor: "end" as const };
+      const named = labels.place([{ ...at, y: labelYs[index] - 9 * k }, { ...at, y: labelYs[index] + 13 * k }], line.text, font, { bounds });
+      if (named) out.push(`<text class="tx2 halo" x="${f(named.x)}" y="${f(named.y)}" text-anchor="end" font-size="${f(font)}">${esc(line.text)}</text>`);
     }
   });
 
   // Days along the bottom: the number, and under it the weekday, when they fit; else every few days.
+  const todayDay = cells.find((cell) => cell.state === "today")?.day ?? null;
   cells.forEach((cell, index) => {
     const centre = left + (index + 0.5) * column;
     const weekend = cell.weekday === 0 || cell.weekday === 6;
@@ -188,6 +204,8 @@ export function renderDaily(input: DailyInput): string {
       out.push(`<text class="${weekend ? "tx2" : "tx3"}" x="${f(centre)}" y="${f(base + 32 * k)}" text-anchor="middle" font-size="${f(font)}"${weekend ? ' font-weight="600"' : ""}>${LETTERS[cell.weekday]}</text>`);
     } else if (cell.day === 1 || cell.day % 5 === 0 || isToday) {
       if (count - cell.day < 2 && cell.day % 5 !== 0 && !isToday) return;
+      // Today's number takes priority over a marked day beside it.
+      if (!isToday && todayDay !== null && Math.abs(cell.day - todayDay) * column < 24 * k) return;
       out.push(`<text class="${isToday ? "txs" : "tx3"}" x="${f(centre)}" y="${f(base + 17 * k)}" text-anchor="middle" font-size="${f(font)}"${isToday ? ' font-weight="600"' : ""}>${cell.day}</text>`);
     }
   });

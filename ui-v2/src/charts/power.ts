@@ -3,6 +3,7 @@ import { clock, esc, num } from "../format";
 import { iconAt, weatherIconAt } from "../lib/icons";
 import type { Profile } from "../store";
 import { hourTicks } from "./axis";
+import { Labels, dot, lineBoxes, textBox, textWidth } from "./labels";
 import { nearest, niceStep, pathOf, runs, thin, ticks } from "./scale";
 
 export interface Frame {
@@ -92,6 +93,9 @@ export function renderPower(input: PowerInput): PowerView {
   const y = (w: number) => bottom - (w / yTop) * plotHeight;
   const step = niceStep(yTop, narrow ? 3 : 4);
 
+  const labels = new Labels();
+  // The words fixed in place on the plot (the limit and the gap), which the latest reading's label must stay clear of.
+  const fixed = new Labels();
   const parts: string[] = [];
   parts.push(`<defs><pattern id="hatch" width="${5 * k}" height="${5 * k}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="${5 * k}" class="g-hatch" stroke-width="${1.2 * k}"/></pattern></defs>`);
 
@@ -106,21 +110,23 @@ export function renderPower(input: PowerInput): PowerView {
   if (input.limitW > 0 && input.limitW < yTop) {
     const level = y(input.limitW);
     parts.push(`<path d="M${left} ${level.toFixed(1)}H${right}" class="g-limit" fill="none" stroke-width="${k}" stroke-dasharray="${4 * k} ${4 * k}"/>`);
-    parts.push(`<text x="${left + 6 * k}" y="${(level - 6 * k).toFixed(1)}" font-size="${font * 0.92}" class="tx3">Limit ${num(input.limitW / 1000, 2)} kW</text>`);
+    const limitText = `Limit ${num(input.limitW / 1000, 2)} kW`;
+    const limitBox = textBox({ x: left + 6 * k, y: level - 6 * k, anchor: "start" }, limitText, font * 0.92);
+    labels.avoid(limitBox);
+    fixed.avoid(limitBox);
+    parts.push(`<text x="${left + 6 * k}" y="${(level - 6 * k).toFixed(1)}" font-size="${font * 0.92}" class="tx3">${limitText}</text>`);
   }
 
   // Where the day usually goes, and where it went.
   if (medianPoints.length > 1) {
+    labels.avoid(...lineBoxes(medianPoints.map(([t, w]) => [x(t), y(w)] as const), 3 * k));
     parts.push(`<path d="${pathOf(medianPoints, x, y)}" class="g-ghost" fill="none" stroke-width="${1.5 * k}" stroke-dasharray="${3 * k} ${4 * k}"/>`);
-    if (all.length) {
-    const at = medianPoints[Math.min(medianPoints.length - 1, Math.floor(medianPoints.length * 0.72))];
-    parts.push(`<text x="${x(at[0]).toFixed(1)}" y="${(y(at[1]) + 20 * k).toFixed(1)}" text-anchor="middle" font-size="${font}" class="tx3">7-day median</text>`);
-    }
   }
   const buckets = Math.max(60, Math.round((right - left) / (1.5 * k)));
   for (const run of all) {
     const points = thin(run, tMin, tMax, buckets);
     const line = pathOf(points, x, y);
+    labels.avoid(...lineBoxes(points.map(([t, w]) => [x(t), y(w)] as const), 4 * k));
     if (points.length > 1) parts.push(`<path d="${line}L${x(points[points.length - 1][0]).toFixed(1)} ${bottom}L${x(points[0][0]).toFixed(1)} ${bottom}Z" class="g-area"/>`);
     parts.push(`<path d="${line}" class="g-line" fill="none" stroke-width="${1.8 * k}" stroke-linejoin="round"/>`);
   }
@@ -145,9 +151,13 @@ export function renderPower(input: PowerInput): PowerView {
     const gapLeft = x(before);
     const gapWidth = x(after) - gapLeft;
     parts.push(`<rect x="${gapLeft.toFixed(1)}" y="${top}" width="${gapWidth.toFixed(1)}" height="${plotHeight}" fill="url(#hatch)" opacity=".55"/>`);
-    if (!gapLabel && gapWidth > 110 * k) {
+    const gapText = `${clock(before, input.timezone)}–${clock(after, input.timezone)} · no data`;
+    if (!gapLabel && gapWidth > textWidth(gapText, font * 0.92) + 12 * k) {
       gapLabel = true;
-      parts.push(`<text x="${(gapLeft + gapWidth / 2).toFixed(1)}" y="${(top + 18 * k).toFixed(1)}" text-anchor="middle" font-size="${font * 0.92}" class="tx2">${clock(before, input.timezone)}–${clock(after, input.timezone)} · no data</text>`);
+      const gapBox = textBox({ x: gapLeft + gapWidth / 2, y: top + 18 * k }, gapText, font * 0.92);
+      labels.avoid(gapBox);
+      fixed.avoid(gapBox);
+      parts.push(`<text x="${(gapLeft + gapWidth / 2).toFixed(1)}" y="${(top + 18 * k).toFixed(1)}" text-anchor="middle" font-size="${font * 0.92}" class="tx2">${gapText}</text>`);
     }
   }
 
@@ -160,8 +170,37 @@ export function renderPower(input: PowerInput): PowerView {
     parts.push(`<circle cx="${nowX.toFixed(1)}" cy="${nowY.toFixed(1)}" r="${5 * k}" class="g-dot" stroke-width="${2 * k}"/>`);
     const text = `Now · ${num(input.now.w)} W`;
     const flip = nowX > left + (right - left) * 0.62;
-    parts.push(`<text x="${(nowX + (flip ? -12 : 12) * k).toFixed(1)}" y="${Math.max(top + 14 * k, nowY - 10 * k).toFixed(1)}" text-anchor="${flip ? "end" : "start"}" font-size="${font}" font-weight="600" class="tx1 halo">${text}</text>`);
+    const side = (toLeft: boolean, below = false) => ({ x: nowX + (toLeft ? -12 : 12) * k, y: below ? nowY + 18 * k : Math.max(top + 14 * k, nowY - 10 * k), anchor: toLeft ? ("end" as const) : ("start" as const) });
+    // Beside the dot on the side with room, above it, and below it when the limit label is in the way.
+    // It is held inside the plot and checked against the limit and gap labels only: it sits beside its own curve by design.
+    // The latest reading is always named, so with no clear place it keeps its preferred one.
+    const inside = { x0: left, x1: right, y0: top, y1: bottom };
+    const placed = fixed.place([side(flip), side(!flip), side(flip, true), side(!flip, true)], text, font, { bold: true, bounds: inside });
+    const nowSpot = placed ?? side(flip);
+    labels.avoid(textBox(nowSpot, text, font, true));
+    labels.avoid(dot(nowX, nowY, 6 * k));
+    parts.push(`<text x="${nowSpot.x.toFixed(1)}" y="${nowSpot.y.toFixed(1)}" text-anchor="${nowSpot.anchor}" font-size="${font}" font-weight="600" class="tx1 halo">${text}</text>`);
     nowLabel = `, now ${num(input.now.w)} W`;
+  }
+
+  // Named on the curve, where it is clear of the latest reading and its label; left unnamed when nowhere is.
+  if (all.length && medianPoints.length > 1) {
+    // Beside the curve on the evening slope first, then elsewhere along it; on a slope the words sit off to the side that is clear.
+    const spots = [0.72, 0.8, 0.64, 0.88, 0.56, 0.48, 0.92, 0.3, 0.2].flatMap((share) => {
+      const at = medianPoints[Math.min(medianPoints.length - 1, Math.floor(medianPoints.length * share))];
+      const px = x(at[0]);
+      const py = y(at[1]);
+      return [
+        { x: px, y: py + 20 * k },
+        { x: px, y: py - 10 * k },
+        { x: px + 8 * k, y: py - 8 * k, anchor: "start" as const },
+        { x: px - 8 * k, y: py - 8 * k, anchor: "end" as const },
+        { x: px + 8 * k, y: py + 16 * k, anchor: "start" as const },
+        { x: px - 8 * k, y: py + 16 * k, anchor: "end" as const },
+      ];
+    });
+    const named = labels.place(spots, "7-day median", font, { bounds: { x0: left, x1: right, y0: top, y1: bottom } });
+    if (named) parts.push(`<text x="${named.x.toFixed(1)}" y="${named.y.toFixed(1)}" text-anchor="${named.anchor}" font-size="${font}" class="tx3">7-day median</text>`);
   }
 
   // The day's peak, labelled in the row above the plot.
