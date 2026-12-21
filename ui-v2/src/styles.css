@@ -338,6 +338,11 @@ hr { height: 1px; border: 0; background: var(--line); }
 /* ---- hero ------------------------------------------------------------- */
 
 .hero { display: flex; flex-direction: column; gap: 1.25rem; padding: clamp(1.1rem, 1.8vw, 1.5rem); }
+.hero-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem 0.75rem; }
+/* The header carries the sun times on a wide screen; below that they sit here. */
+.hero-sun { display: none; align-items: center; gap: 0.75rem; color: var(--t2); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+.hero-sun .sunmark { gap: 0.3rem; }
+@media (max-width: 1399px) { .hero-sun:not([hidden]) { display: inline-flex; } }
 .chip {
   display: inline-flex;
   align-items: center;

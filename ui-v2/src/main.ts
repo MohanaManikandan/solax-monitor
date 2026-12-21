@@ -74,7 +74,7 @@ async function start(): Promise<void> {
   const openSnapshot = () => snapshotModal.open();
 
   const header = mountHeader(store, settings, openSnapshot);
-  const hero = mountHero(store);
+  const hero = mountHero(store, settings);
   const lifetime = mountLifetime(store, settings, lifetimeSavings);
   const chart = mountChartCard(store);
   const panels = mountPanels(store);
