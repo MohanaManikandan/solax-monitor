@@ -1276,7 +1276,8 @@ a.iconbtn { text-decoration: none; }
 @media (max-width: 1099px) {
   .sv-meter, .sv-past { height: auto; max-height: none; overflow: visible; }
   .sv-meter .sv-scroll { max-height: 22rem; min-height: 0; overflow-y: auto; }
-  .sv-past .sv-scroll { max-height: 18rem; min-height: 0; overflow-y: auto; }
+  /* The cycles run down the page: a box of its own would cut the last row in half. */
+  .sv-past .sv-scroll { max-height: none; min-height: 0; overflow: visible; }
 }
 
 /* Bars take their time so a rise or fall in output can be seen, with a sweep that shows the direction. */
