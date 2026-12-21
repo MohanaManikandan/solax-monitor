@@ -1278,6 +1278,8 @@ a.iconbtn { text-decoration: none; }
   .sv-meter .sv-scroll { max-height: 22rem; min-height: 0; overflow-y: auto; }
   /* The cycles run down the page: a box of its own would cut the last row in half. */
   .sv-past .sv-scroll { max-height: none; min-height: 0; overflow: visible; }
+  /* Buttons that sit together share one width: side by side when there is room, stacked and full width when there is not. */
+  .sv-btns .sv-btn { flex: 1 1 14rem; }
 }
 
 /* Bars take their time so a rise or fall in output can be seen, with a sweep that shows the direction. */
