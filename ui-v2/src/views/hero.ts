@@ -1,5 +1,5 @@
-import type { Projection } from "../api/bindings";
-import { bytes, clamp, num, unitLabel } from "../format";
+import type { Health, Projection } from "../api/bindings";
+import { bytes, clamp, esc, num, unitLabel } from "../format";
 import { bound, html } from "../lib/dom";
 import { icon } from "../lib/icons";
 import type { SettingsStore } from "../settings/store";
@@ -39,6 +39,62 @@ export function paceText(projection: Projection, decimals: number, unit: string)
   }
 }
 
+export interface FaultPill {
+  label: string;
+  code: string;
+  title: string;
+}
+
+export interface ChipState {
+  kind: "ok" | "warn" | "bad";
+  text: string;
+  title: string;
+  pills: FaultPill[];
+}
+
+/** Labels, compact codes, and tooltips for active fault codes. */
+export function faultPills(fault: Health["fault"]): FaultPill[] {
+  return (fault?.codes ?? [])
+    .map((entry) => {
+      const code = entry.code.trim();
+      const full = entry.label.trim() || code;
+      if (!full) return null;
+      const short = full.replace(/\s+fault$/i, "").trim() || full;
+      const title =
+        code && full !== code && full.toLowerCase() !== `fault code ${code.toLowerCase()}`
+          ? `Code ${code}: ${full}`
+          : full;
+      return { label: short, code: code || short, title };
+    })
+    .filter((item): item is FaultPill => item !== null);
+}
+
+/** Tooltip text for the health chip, listing any reported fault or warning codes. */
+export function statusTitle(kind: "ok" | "warn" | "bad", fault: Health["fault"]): string {
+  if (kind === "ok") return "Healthy means the inverter reports no fault or warning codes.";
+  const codes = fault?.codes
+    .map((entry) => entry.label.trim() || entry.code.trim())
+    .filter(Boolean)
+    .join(", ");
+  return `The inverter reports a ${kind === "bad" ? "fault" : "warning"}.${codes ? ` ${codes}.` : ""}`;
+}
+
+/** Status chip kind, text, tooltip, and active fault pills for a reading's health. */
+export function healthChip(health: Health): ChipState {
+  const severity = health.severity;
+  const pills = faultPills(health.fault);
+  const kind: ChipState["kind"] =
+    severity === "fault" ? "bad" : severity === "warn" || pills.length > 0 ? "warn" : "ok";
+  const mode = health.run_mode?.toLowerCase() === "normal" ? "Normal mode" : health.run_mode;
+  const text =
+    kind === "ok"
+      ? `Healthy · ${mode ?? "Normal mode"}`
+      : severity === "fault" || severity === "warn"
+        ? (mode ?? (kind === "bad" ? "Fault reported" : "Warning reported"))
+        : "Error reported";
+  return { kind, text, title: statusTitle(kind, health.fault), pills };
+}
+
 export function mountHero(store: Store, settings: SettingsStore): { el: HTMLElement; update(): void } {
   const cfg = store.cfg;
   const el = html(`
@@ -47,6 +103,7 @@ export function mountHero(store: Store, settings: SettingsStore): { el: HTMLElem
         <span class="chip" data-b="chip" data-kind="ok" tabindex="0" title="Healthy means the inverter reports no fault or warning codes.">
           <span data-b="chipIcon">${icon("check", 14, 2.6)}</span><span data-b="chipText">Waiting for the inverter</span>
         </span>
+        <div class="hero-faults" data-b="faults" role="list" aria-label="Active fault codes" hidden></div>
         <span class="hero-sun" data-b="sun" hidden>
           <span class="sunmark rise" title="Sunrise">${icon("sunrise", 16)}<time data-b="rise"></time></span>
           <span class="sunmark set" title="Sunset">${icon("sunset", 16)}<time data-b="set"></time></span>
@@ -73,6 +130,7 @@ export function mountHero(store: Store, settings: SettingsStore): { el: HTMLElem
   const chip = bound(el, "chip");
   const chipIcon = bound(el, "chipIcon");
   const chipText = bound(el, "chipText");
+  const faultsEl = bound(el, "faults");
   const sun = bound(el, "sun");
   const rise = bound<HTMLTimeElement>(el, "rise");
   const set = bound<HTMLTimeElement>(el, "set");
@@ -106,13 +164,23 @@ export function mountHero(store: Store, settings: SettingsStore): { el: HTMLElem
       if (!now || !reading) return;
       el.classList.remove("loading");
 
-      const severity = reading.health.severity;
-      const kind = severity === "fault" ? "bad" : severity === "warn" ? "warn" : "ok";
-      const mode = reading.health.run_mode?.toLowerCase() === "normal" ? "Normal mode" : reading.health.run_mode;
-      chip.dataset.kind = kind;
-      chipIcon.innerHTML = icon(kind === "ok" ? "check" : "alert", 14, 2.4);
-      chipText.textContent = kind === "ok" ? `Healthy · ${mode ?? "Normal mode"}` : mode ?? (kind === "bad" ? "Fault reported" : "Warning reported");
-      chip.title = kind === "ok" ? "Healthy means the inverter reports no fault or warning codes." : `The inverter reports a ${kind === "bad" ? "fault" : "warning"}.${reading.health.fault ? " " + reading.health.fault : ""}`;
+      const state = healthChip(reading.health);
+      chip.dataset.kind = state.kind;
+      chipIcon.innerHTML = icon(state.kind === "ok" ? "check" : "alert", 14, 2.4);
+      chipText.textContent = state.text;
+      chip.title = state.title;
+      faultsEl.hidden = state.pills.length === 0;
+      faultsEl.dataset.kind = state.kind;
+      const faultsKey = `${state.kind}:${state.pills.map((pill) => `${pill.label}\0${pill.code}\0${pill.title}`).join("\n")}`;
+      if (faultsEl.dataset.key !== faultsKey) {
+        faultsEl.dataset.key = faultsKey;
+        faultsEl.innerHTML = state.pills
+          .map(
+            (pill) =>
+              `<span class="fault-pill" role="listitem" tabindex="0" title="${esc(pill.title)}"><span class="fp-label">${esc(pill.label)}</span><span class="fp-code">${esc(pill.code)}</span></span>`,
+          )
+          .join("");
+      }
 
       value.textContent = num(valueOf(reading, cfg.hero.key), cfg.hero.decimals);
       const delivered = valueOf(reading, cfg.output.key) ?? 0;

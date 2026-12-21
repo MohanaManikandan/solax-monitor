@@ -10,7 +10,7 @@ import { appendReading, medianProfile } from "./store";
 import { companionGroups, seriesFor, timeWindow } from "./views/chart-card";
 import { compass, expectedKw, humidityLabel, pickHour, sunshineSeconds, uvLevel, windLabel } from "./views/conditions";
 import { ago, linkState } from "./views/header";
-import { meterCaption, paceText } from "./views/hero";
+import { faultPills, healthChip, meterCaption, paceText, statusTitle } from "./views/hero";
 import { co2Tonnes } from "./views/lifetime";
 
 test("numbers, dates and durations read the way the page shows them", () => {
@@ -100,6 +100,88 @@ test("the meter and projection say the right words", () => {
   expect(paceText({ state: "too_early", from: "07:00" }, 1, "kWh").value).toBeNull();
   expect(paceText({ state: "finished", yield_kwh: 20.1 }, 1, "kWh").label).toBe("Finished at");
   expect(co2Tonnes(3152.2, 0.71)).toBe("≈ 2.24 t");
+});
+
+test("the health chip tooltip formats fault codes instead of stringifying the fault object", () => {
+  expect(statusTitle("ok", null)).toBe("Healthy means the inverter reports no fault or warning codes.");
+  expect(statusTitle("bad", null)).toBe("The inverter reports a fault.");
+  expect(statusTitle("bad", { codes: [] })).toBe("The inverter reports a fault.");
+  expect(
+    statusTitle("bad", {
+      codes: [
+        { code: "1", label: "Grid Lost Fault" },
+        { code: "2", label: "Grid Volt Fault" },
+        { code: "3", label: "Grid Frequency Fault" },
+      ],
+    }),
+  ).toBe("The inverter reports a fault. Grid Lost Fault, Grid Volt Fault, Grid Frequency Fault.");
+  expect(statusTitle("warn", { codes: [{ code: "2", label: "Grid Volt Fault" }] })).toBe(
+    "The inverter reports a warning. Grid Volt Fault.",
+  );
+  expect(statusTitle("bad", { codes: [{ code: "99", label: "" }] })).toBe("The inverter reports a fault. 99.");
+});
+
+test("fault pills shorten labels, keep code descriptions in tooltips, and raise normal-mode errors", () => {
+  expect(faultPills(null)).toEqual([]);
+  expect(
+    faultPills({
+      codes: [
+        { code: "1", label: "Grid Lost Fault" },
+        { code: "2", label: "Grid Volt Fault" },
+        { code: "3", label: "Grid Frequency Fault" },
+        { code: "42", label: "Fault code 42" },
+        { code: "99", label: "" },
+        { code: "", label: "Unspecified fault" },
+        { code: " ", label: " " },
+      ],
+    }),
+  ).toEqual([
+    { label: "Grid Lost", code: "1", title: "Code 1: Grid Lost Fault" },
+    { label: "Grid Volt", code: "2", title: "Code 2: Grid Volt Fault" },
+    { label: "Grid Frequency", code: "3", title: "Code 3: Grid Frequency Fault" },
+    { label: "Fault code 42", code: "42", title: "Fault code 42" },
+    { label: "99", code: "99", title: "99" },
+    { label: "Unspecified", code: "Unspecified", title: "Unspecified fault" },
+  ]);
+
+  expect(healthChip({ run_mode: "Normal", severity: "ok", fault: null })).toEqual({
+    kind: "ok",
+    text: "Healthy · Normal mode",
+    title: "Healthy means the inverter reports no fault or warning codes.",
+    pills: [],
+  });
+  expect(
+    healthChip({
+      run_mode: "Normal",
+      severity: "ok",
+      fault: { codes: [{ code: "1", label: "Grid Lost Fault" }] },
+    }),
+  ).toEqual({
+    kind: "warn",
+    text: "Error reported",
+    title: "The inverter reports a warning. Grid Lost Fault.",
+    pills: [{ label: "Grid Lost", code: "1", title: "Code 1: Grid Lost Fault" }],
+  });
+  expect(
+    healthChip({
+      run_mode: "Fault",
+      severity: "fault",
+      fault: {
+        codes: [
+          { code: "1", label: "Grid Lost Fault" },
+          { code: "2", label: "Grid Volt Fault" },
+        ],
+      },
+    }),
+  ).toEqual({
+    kind: "bad",
+    text: "Fault",
+    title: "The inverter reports a fault. Grid Lost Fault, Grid Volt Fault.",
+    pills: [
+      { label: "Grid Lost", code: "1", title: "Code 1: Grid Lost Fault" },
+      { label: "Grid Volt", code: "2", title: "Code 2: Grid Volt Fault" },
+    ],
+  });
 });
 
 test("conditions are named and measured sensibly", () => {
