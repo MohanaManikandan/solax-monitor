@@ -1265,10 +1265,6 @@ a.iconbtn { text-decoration: none; }
 .gpeak, .uvbar i, .tempbar i { transition: left 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .bar i, .col i { transition: width 0.7s cubic-bezier(0.2, 0.8, 0.2, 1), height 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .ringfill { transition: stroke-dasharray 0.8s cubic-bezier(0.2, 0.8, 0.2, 1); }
-@keyframes chart-grow { from { transform: scaleY(0.82); opacity: 0.55; } to { transform: none; opacity: 1; } }
-@keyframes dot-pulse { from { r: 9; opacity: 0.4; } }
-.grow .g-area, .grow .g-line, .grow .ghosted-line { transform-box: fill-box; transform-origin: 50% 100%; animation: chart-grow 0.7s cubic-bezier(0.2, 0.8, 0.2, 1); }
-.grow .g-dot { animation: dot-pulse 0.7s ease-out; }
 
 /* Savings and Meter readings are separate pages over one model. */
 .sv[data-page="savings"] .sv-b { display: none; }
