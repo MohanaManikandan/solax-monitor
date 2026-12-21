@@ -339,6 +339,51 @@ hr { height: 1px; border: 0; background: var(--line); }
 
 .hero { display: flex; flex-direction: column; gap: 1.25rem; padding: clamp(1.1rem, 1.8vw, 1.5rem); }
 .hero-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem 0.75rem; }
+/* Keep faults on the chip's row so active codes never grow the hero card. */
+@media (min-width: 641px) {
+  .hero-top:has(.hero-faults:not([hidden])) { flex-wrap: nowrap; gap: 0.5rem; }
+}
+.hero-top > .chip, .hero-top > .hero-sun { flex: none; }
+.hero-faults {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.hero-faults::-webkit-scrollbar { display: none; }
+.fault-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45rem;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--bad) 28%, transparent);
+  border-radius: 999px;
+  background: var(--badBg);
+  color: var(--bad);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.fault-pill .fp-code { display: none; }
+@media (max-width: 1399px) {
+  .fault-pill .fp-label { display: none; }
+  .fault-pill .fp-code { display: inline; }
+}
+@media (max-width: 640px) {
+  .hero-faults { display: none; }
+}
+.hero-faults[data-kind="warn"] .fault-pill {
+  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+  background: var(--warnBg);
+  color: var(--warn);
+}
 /* The header carries the sun times on a wide screen; below that they sit here. */
 .hero-sun { display: none; align-items: center; gap: 0.75rem; color: var(--t2); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 .hero-sun .sunmark { gap: 0.3rem; }
